@@ -358,18 +358,47 @@ local function collectCoins()
     end
 end
 
+-- ============================================================
+-- GUI
+-- ============================================================
+local function getGuiParent()
+    local ok, hidden = pcall(function()
+        if type(gethui) == "function" then
+            return gethui()
+        end
+    end)
+    if ok and typeof(hidden) == "Instance" then
+        return hidden
+    end
+    local ok2, core = pcall(function()
+        return game:GetService("CoreGui")
+    end)
+    if ok2 and typeof(core) == "Instance" then
+        return core
+    end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local GUI_WIDTH, GUI_HEIGHT = 320, 340
+local BALL_SIZE = 48
+local CENTER_X, CENTER_Y = GUI_WIDTH / 2, GUI_HEIGHT / 2
+local BALL_OFFSET_X, BALL_OFFSET_Y = CENTER_X - BALL_SIZE / 2, CENTER_Y - BALL_SIZE / 2
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "ArgonX"
 gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+gui.Parent = getGuiParent()
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 320, 0, 340)
-main.Position = UDim2.new(0, 24, 0.5, -170)
+main.Size = UDim2.fromOffset(GUI_WIDTH, GUI_HEIGHT)
+main.Position = UDim2.new(0, 24, 0.5, -GUI_HEIGHT / 2)
 main.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
+main.Active = true
 main.Parent = gui
 
 local corner = Instance.new("UICorner")
@@ -403,7 +432,7 @@ local blobColors = {
 
 for i = 1, 4 do
     local blob = Instance.new("Frame")
-    blob.Size = UDim2.new(0, 140, 0, 140)
+    blob.Size = UDim2.fromOffset(140, 140)
     blob.BackgroundColor3 = blobColors[i]
     blob.BackgroundTransparency = 0.75
     blob.BorderSizePixel = 0
@@ -444,6 +473,7 @@ topBar.Size = UDim2.new(1, 0, 0, 36)
 topBar.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
 topBar.BackgroundTransparency = 0.2
 topBar.BorderSizePixel = 0
+topBar.Active = true
 topBar.ZIndex = 5
 topBar.Parent = main
 
@@ -452,7 +482,7 @@ topCorner.CornerRadius = UDim.new(0, 10)
 topCorner.Parent = topBar
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -90, 1, 0)
+title.Size = UDim2.new(0, 74, 1, 0)
 title.Position = UDim2.new(0, 12, 0, 0)
 title.BackgroundTransparency = 1
 title.Text = "Argon X"
@@ -463,8 +493,20 @@ title.TextXAlignment = Enum.TextXAlignment.Left
 title.ZIndex = 6
 title.Parent = topBar
 
+local watermark = Instance.new("TextLabel")
+watermark.Size = UDim2.new(1, -174, 1, 0)
+watermark.Position = UDim2.new(0, 86, 0, 0)
+watermark.BackgroundTransparency = 1
+watermark.Text = "- fixed by @yuuki_Kng"
+watermark.TextColor3 = Color3.fromRGB(143, 149, 171)
+watermark.TextSize = 11
+watermark.Font = Enum.Font.Gotham
+watermark.TextXAlignment = Enum.TextXAlignment.Left
+watermark.ZIndex = 6
+watermark.Parent = topBar
+
 local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 24, 0, 24)
+minBtn.Size = UDim2.fromOffset(24, 24)
 minBtn.Position = UDim2.new(1, -58, 0.5, -12)
 minBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
 minBtn.BorderSizePixel = 0
@@ -480,7 +522,7 @@ minCorner.CornerRadius = UDim.new(0, 6)
 minCorner.Parent = minBtn
 
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 24, 0, 24)
+closeBtn.Size = UDim2.fromOffset(24, 24)
 closeBtn.Position = UDim2.new(1, -30, 0.5, -12)
 closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 70)
 closeBtn.BorderSizePixel = 0
@@ -529,10 +571,11 @@ local function makeToggle(label, key, y)
     lbl.Parent = row
 
     local toggle = Instance.new("TextButton")
-    toggle.Size = UDim2.new(0, 40, 0, 20)
+    toggle.Size = UDim2.fromOffset(40, 20)
     toggle.Position = UDim2.new(1, -46, 0.5, -10)
     toggle.BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65)
     toggle.BorderSizePixel = 0
+    toggle.AutoButtonColor = false
     toggle.Text = ""
     toggle.ZIndex = 6
     toggle.Parent = row
@@ -542,7 +585,7 @@ local function makeToggle(label, key, y)
     tc.Parent = toggle
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Size = UDim2.fromOffset(16, 16)
     knob.Position = cfg[key] and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
     knob.BackgroundColor3 = Color3.fromRGB(240, 240, 250)
     knob.BorderSizePixel = 0
@@ -570,6 +613,10 @@ makeToggle("Walk To Coin", "autoWalkToCoin", 80)
 makeToggle("Auto Server Hop (Staff)", "autoHop", 120)
 makeToggle("Math Parry (Curve)", "mathParry", 160)
 
+-- Slider: 0.05s .. 0.40s parry window
+local sliderMin, sliderMax = 0.05, 0.40
+local sliderRange = sliderMax - sliderMin
+
 local sliderRow = Instance.new("Frame")
 sliderRow.Size = UDim2.new(1, 0, 0, 52)
 sliderRow.Position = UDim2.new(0, 0, 0, 204)
@@ -587,7 +634,7 @@ local sLabel = Instance.new("TextLabel")
 sLabel.Size = UDim2.new(1, -20, 0, 18)
 sLabel.Position = UDim2.new(0, 10, 0, 6)
 sLabel.BackgroundTransparency = 1
-sLabel.Text = "Parry Window: " .. string.format("%.2f", cfg.parryWindow)
+sLabel.Text = string.format("Parry Window: %.2f", cfg.parryWindow)
 sLabel.TextColor3 = Color3.fromRGB(210, 210, 230)
 sLabel.TextSize = 13
 sLabel.Font = Enum.Font.Gotham
@@ -608,7 +655,6 @@ sbCorner.CornerRadius = UDim.new(1, 0)
 sbCorner.Parent = sliderBg
 
 local sliderFill = Instance.new("Frame")
-sliderFill.Size = UDim2.new((cfg.parryWindow - 0.05) / 0.35, 0, 1, 0)
 sliderFill.BackgroundColor3 = Color3.fromRGB(120, 90, 240)
 sliderFill.BorderSizePixel = 0
 sliderFill.ZIndex = 7
@@ -619,8 +665,7 @@ sfCorner.CornerRadius = UDim.new(1, 0)
 sfCorner.Parent = sliderFill
 
 local sliderKnob = Instance.new("Frame")
-sliderKnob.Size = UDim2.new(0, 12, 0, 12)
-sliderKnob.Position = UDim2.new((cfg.parryWindow - 0.05) / 0.35, -6, 0.5, -6)
+sliderKnob.Size = UDim2.fromOffset(12, 12)
 sliderKnob.BackgroundColor3 = Color3.fromRGB(240, 240, 250)
 sliderKnob.BorderSizePixel = 0
 sliderKnob.ZIndex = 8
@@ -630,70 +675,116 @@ local skCorner = Instance.new("UICorner")
 skCorner.CornerRadius = UDim.new(1, 0)
 skCorner.Parent = sliderKnob
 
-local dragging = false
-sliderBg.InputBegan:Connect(function(input)
+-- Invisible tall hit area so the thin track is easy to grab on touch
+local sliderHit = Instance.new("Frame")
+sliderHit.Size = UDim2.new(1, 0, 0, 28)
+sliderHit.Position = UDim2.new(0, 0, 0, 22)
+sliderHit.BackgroundTransparency = 1
+sliderHit.BorderSizePixel = 0
+sliderHit.Active = true
+sliderHit.ZIndex = 9
+sliderHit.Parent = sliderRow
+
+local function renderSlider()
+    local rel = math.clamp((cfg.parryWindow - sliderMin) / sliderRange, 0, 1)
+    sliderFill.Size = UDim2.new(rel, 0, 1, 0)
+    sliderKnob.Position = UDim2.new(rel, -6, 0.5, -6)
+    sLabel.Text = string.format("Parry Window: %.2f", cfg.parryWindow)
+end
+
+renderSlider()
+
+local sliderDragging = false
+
+local function setSliderFromX(x)
+    local width = sliderBg.AbsoluteSize.X
+    if width <= 0 then return end
+    local rel = math.clamp((x - sliderBg.AbsolutePosition.X) / width, 0, 1)
+    cfg.parryWindow = sliderMin + rel * sliderRange
+    renderSlider()
+end
+
+sliderHit.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-    end
-end)
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
-    end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local rel = math.clamp((input.Position.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
-        local val = 0.05 + rel * 0.35
-        cfg.parryWindow = val
-        sliderFill.Size = UDim2.new(rel, 0, 1, 0)
-        sliderKnob.Position = UDim2.new(rel, -6, 0.5, -6)
-        sLabel.Text = "Parry Window: " .. string.format("%.2f", val)
+        sliderDragging = true
+        setSliderFromX(input.Position.X)
     end
 end)
 
+-- Window dragging (top bar only, buttons excluded, clamped on-screen)
 local barDragging = false
-local dragStart = nil
-local startPos = nil
+local dragStart, dragAbsStart
+
+local function isOver(guiObject, pos)
+    local p, s = guiObject.AbsolutePosition, guiObject.AbsoluteSize
+    return pos.X >= p.X and pos.X <= p.X + s.X
+        and pos.Y >= p.Y and pos.Y <= p.Y + s.Y
+end
+
 topBar.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        barDragging = true
-        dragStart = input.Position
-        startPos = main.Position
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+        return
     end
+    if isOver(minBtn, input.Position) or isOver(closeBtn, input.Position) then
+        return
+    end
+    barDragging = true
+    dragStart = input.Position
+    dragAbsStart = main.AbsolutePosition
 end)
+
 UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         barDragging = false
+        sliderDragging = false
     end
 end)
+
 UserInputService.InputChanged:Connect(function(input)
+    if sliderDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        setSliderFromX(input.Position.X)
+    end
     if barDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local delta = input.Position - dragStart
-        main.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-        )
+        local viewport = gui.AbsoluteSize
+        local maxX = math.max(0, viewport.X - GUI_WIDTH)
+        local maxY = math.max(0, viewport.Y - GUI_HEIGHT)
+        local nx = math.clamp(dragAbsStart.X + delta.X, 0, maxX)
+        local ny = math.clamp(dragAbsStart.Y + delta.Y, 0, maxY)
+        main.Position = UDim2.fromOffset(nx, ny)
     end
 end)
 
+-- ============================================================
+-- Minimize / collapse-to-ball
+-- ============================================================
 local minimized = false
 local asBall = false
-local fullSize = main.Size
+local fullSize = UDim2.fromOffset(GUI_WIDTH, GUI_HEIGHT)
+local mainTween = nil
 
-local function setMinimized(state)
-    minimized = state
-    if state then
-        TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = UDim2.new(0, 320, 0, 36),
-        }):Play()
-        body.Visible = false
-    else
-        TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = fullSize,
-        }):Play()
-        body.Visible = true
+local function tweenMain(goal, duration, style, direction)
+    if mainTween then
+        pcall(function() mainTween:Cancel() end)
+        mainTween = nil
     end
+    local t = TweenService:Create(main, TweenInfo.new(duration, style, direction), goal)
+    mainTween = t
+    t.Completed:Connect(function()
+        if mainTween == t then mainTween = nil end
+    end)
+    t:Play()
+    return t
+end
+
+-- body stays Visible: main.ClipsDescendants hides it while the frame is
+-- 36px tall, so minimize state can never desync from the body.
+local function setMinimized(state)
+    if asBall or minimized == state then return end
+    minimized = state
+    tweenMain({
+        Size = state and UDim2.fromOffset(GUI_WIDTH, 36) or fullSize,
+    }, 0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 end
 
 minBtn.MouseButton1Click:Connect(function()
@@ -701,10 +792,11 @@ minBtn.MouseButton1Click:Connect(function()
 end)
 
 local ball = Instance.new("TextButton")
-ball.Size = UDim2.new(0, 48, 0, 48)
-ball.Position = UDim2.new(0, 24, 0.5, -24)
+ball.Size = UDim2.fromOffset(BALL_SIZE, BALL_SIZE)
+ball.Position = UDim2.new(0, 24, 0.5, -BALL_SIZE / 2)
 ball.BackgroundColor3 = Color3.fromRGB(60, 40, 140)
 ball.BorderSizePixel = 0
+ball.AutoButtonColor = false
 ball.Text = ""
 ball.Visible = false
 ball.ZIndex = 10
@@ -737,42 +829,62 @@ ballLabel.Font = Enum.Font.GothamBold
 ballLabel.ZIndex = 11
 ballLabel.Parent = ball
 
+-- Spin the gradient, not the button, so "AX" stays upright and readable
 RunService.RenderStepped:Connect(function(dt)
     if not asBall then return end
-    ball.Rotation = (ball.Rotation + dt * 90) % 360
+    ballGrad.Rotation = (ballGrad.Rotation + dt * 90) % 360
 end)
 
 local function toBall()
+    if asBall then return end
     asBall = true
-    active = false
+    minimized = false
+
     local currentPos = main.Position
-    TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
-        Size = UDim2.new(0, 0, 0, 0),
-        Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 160, currentPos.Y.Scale, currentPos.Y.Offset + 170),
-    }):Play()
-    task.wait(0.3)
+    local collapsePos = UDim2.new(
+        currentPos.X.Scale, currentPos.X.Offset + CENTER_X,
+        currentPos.Y.Scale, currentPos.Y.Offset + CENTER_Y
+    )
+    local t = tweenMain({
+        Size = UDim2.fromOffset(0, 0),
+        Position = collapsePos,
+    }, 0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+    t.Completed:Wait()
+    if not asBall then return end
+
     main.Visible = false
     ball.Visible = true
-    ball.Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 136, currentPos.Y.Scale, currentPos.Y.Offset + 146)
+    ball.Position = UDim2.new(
+        currentPos.X.Scale, currentPos.X.Offset + BALL_OFFSET_X,
+        currentPos.Y.Scale, currentPos.Y.Offset + BALL_OFFSET_Y
+    )
 end
 
 local function fromBall()
+    if not asBall then return end
     asBall = false
-    active = true
+    minimized = false
+
     local ballPos = ball.Position
     ball.Visible = false
     main.Visible = true
-    main.Size = UDim2.new(0, 0, 0, 0)
-    main.Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 136, ballPos.Y.Scale, ballPos.Y.Offset - 146)
-    TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+
+    local restoredPos = UDim2.new(
+        ballPos.X.Scale, ballPos.X.Offset - BALL_OFFSET_X,
+        ballPos.Y.Scale, ballPos.Y.Offset - BALL_OFFSET_Y
+    )
+    main.Position = restoredPos
+    main.Size = UDim2.fromOffset(0, 0)
+    tweenMain({
         Size = fullSize,
-        Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 136, ballPos.Y.Scale, ballPos.Y.Offset - 146),
-    }):Play()
+        Position = restoredPos,
+    }, 0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 end
 
 closeBtn.MouseButton1Click:Connect(toBall)
 ball.MouseButton1Click:Connect(fromBall)
 
+-- Ball watching (unchanged behavior)
 local ballsFolder = Workspace:WaitForChild("Balls", 10)
 if ballsFolder then
     for _, b in ipairs(ballsFolder:GetChildren()) do

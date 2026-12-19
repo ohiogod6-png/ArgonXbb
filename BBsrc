@@ -365,8 +365,8 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 420, 0, 380)
-main.Position = UDim2.new(0.5, -210, 0.5, -190)
+main.Size = UDim2.new(0, 320, 0, 340)
+main.Position = UDim2.new(0, 24, 0.5, -170)
 main.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
@@ -403,7 +403,7 @@ local blobColors = {
 
 for i = 1, 4 do
     local blob = Instance.new("Frame")
-    blob.Size = UDim2.new(0, 180, 0, 180)
+    blob.Size = UDim2.new(0, 140, 0, 140)
     blob.BackgroundColor3 = blobColors[i]
     blob.BackgroundTransparency = 0.75
     blob.BorderSizePixel = 0
@@ -435,12 +435,12 @@ RunService.RenderStepped:Connect(function()
     for _, b in ipairs(blobs) do
         local x = 0.5 + math.cos(t * b.speed + b.phase) * b.radiusX
         local y = 0.5 + math.sin(t * b.speed * 0.8 + b.phase) * b.radiusY
-        b.frame.Position = UDim2.new(x, -90, y, -90)
+        b.frame.Position = UDim2.new(x, -70, y, -70)
     end
 end)
 
 local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, 0, 0, 40)
+topBar.Size = UDim2.new(1, 0, 0, 36)
 topBar.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
 topBar.BackgroundTransparency = 0.2
 topBar.BorderSizePixel = 0
@@ -452,25 +452,25 @@ topCorner.CornerRadius = UDim.new(0, 10)
 topCorner.Parent = topBar
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -100, 1, 0)
-title.Position = UDim2.new(0, 16, 0, 0)
+title.Size = UDim2.new(1, -90, 1, 0)
+title.Position = UDim2.new(0, 12, 0, 0)
 title.BackgroundTransparency = 1
 title.Text = "Argon X"
 title.TextColor3 = Color3.fromRGB(230, 230, 240)
-title.TextSize = 18
+title.TextSize = 16
 title.Font = Enum.Font.GothamBold
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.ZIndex = 6
 title.Parent = topBar
 
 local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 28, 0, 28)
-minBtn.Position = UDim2.new(1, -74, 0.5, -14)
+minBtn.Size = UDim2.new(0, 24, 0, 24)
+minBtn.Position = UDim2.new(1, -58, 0.5, -12)
 minBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
 minBtn.BorderSizePixel = 0
 minBtn.Text = "–"
 minBtn.TextColor3 = Color3.fromRGB(200, 200, 220)
-minBtn.TextSize = 18
+minBtn.TextSize = 16
 minBtn.Font = Enum.Font.GothamBold
 minBtn.ZIndex = 7
 minBtn.Parent = topBar
@@ -480,13 +480,13 @@ minCorner.CornerRadius = UDim.new(0, 6)
 minCorner.Parent = minBtn
 
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 28, 0, 28)
-closeBtn.Position = UDim2.new(1, -40, 0.5, -14)
+closeBtn.Size = UDim2.new(0, 24, 0, 24)
+closeBtn.Position = UDim2.new(1, -30, 0.5, -12)
 closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 70)
 closeBtn.BorderSizePixel = 0
 closeBtn.Text = "×"
 closeBtn.TextColor3 = Color3.fromRGB(240, 240, 250)
-closeBtn.TextSize = 18
+closeBtn.TextSize = 16
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.ZIndex = 7
 closeBtn.Parent = topBar
@@ -496,15 +496,15 @@ closeCorner.CornerRadius = UDim.new(0, 6)
 closeCorner.Parent = closeBtn
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -32, 1, -56)
-body.Position = UDim2.new(0, 16, 0, 48)
+body.Size = UDim2.new(1, -24, 1, -48)
+body.Position = UDim2.new(0, 12, 0, 42)
 body.BackgroundTransparency = 1
 body.ZIndex = 4
 body.Parent = main
 
 local function makeToggle(label, key, y)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 36)
+    row.Size = UDim2.new(1, 0, 0, 32)
     row.Position = UDim2.new(0, 0, 0, y)
     row.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
     row.BackgroundTransparency = 0.3
@@ -517,20 +517,20 @@ local function makeToggle(label, key, y)
     rc.Parent = row
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -70, 1, 0)
-    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.Size = UDim2.new(1, -60, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = label
     lbl.TextColor3 = Color3.fromRGB(210, 210, 230)
-    lbl.TextSize = 14
+    lbl.TextSize = 13
     lbl.Font = Enum.Font.Gotham
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.ZIndex = 6
     lbl.Parent = row
 
     local toggle = Instance.new("TextButton")
-    toggle.Size = UDim2.new(0, 44, 0, 22)
-    toggle.Position = UDim2.new(1, -52, 0.5, -11)
+    toggle.Size = UDim2.new(0, 40, 0, 20)
+    toggle.Position = UDim2.new(1, -46, 0.5, -10)
     toggle.BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65)
     toggle.BorderSizePixel = 0
     toggle.Text = ""
@@ -542,8 +542,8 @@ local function makeToggle(label, key, y)
     tc.Parent = toggle
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 18, 0, 18)
-    knob.Position = cfg[key] and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = cfg[key] and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
     knob.BackgroundColor3 = Color3.fromRGB(240, 240, 250)
     knob.BorderSizePixel = 0
     knob.ZIndex = 7
@@ -559,20 +559,20 @@ local function makeToggle(label, key, y)
             BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65),
         }):Play()
         TweenService:Create(knob, TweenInfo.new(0.15), {
-            Position = cfg[key] and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9),
+            Position = cfg[key] and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8),
         }):Play()
     end)
 end
 
 makeToggle("Auto Parry", "autoParry", 0)
-makeToggle("Auto Collect Coins", "autoCollect", 44)
-makeToggle("Walk To Coin", "autoWalkToCoin", 88)
-makeToggle("Auto Server Hop (Staff)", "autoHop", 132)
-makeToggle("Math Parry (Curve)", "mathParry", 176)
+makeToggle("Auto Collect Coins", "autoCollect", 40)
+makeToggle("Walk To Coin", "autoWalkToCoin", 80)
+makeToggle("Auto Server Hop (Staff)", "autoHop", 120)
+makeToggle("Math Parry (Curve)", "mathParry", 160)
 
 local sliderRow = Instance.new("Frame")
-sliderRow.Size = UDim2.new(1, 0, 0, 56)
-sliderRow.Position = UDim2.new(0, 0, 0, 220)
+sliderRow.Size = UDim2.new(1, 0, 0, 52)
+sliderRow.Position = UDim2.new(0, 0, 0, 204)
 sliderRow.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
 sliderRow.BackgroundTransparency = 0.3
 sliderRow.BorderSizePixel = 0
@@ -584,20 +584,20 @@ src.CornerRadius = UDim.new(0, 8)
 src.Parent = sliderRow
 
 local sLabel = Instance.new("TextLabel")
-sLabel.Size = UDim2.new(1, -24, 0, 20)
-sLabel.Position = UDim2.new(0, 12, 0, 6)
+sLabel.Size = UDim2.new(1, -20, 0, 18)
+sLabel.Position = UDim2.new(0, 10, 0, 6)
 sLabel.BackgroundTransparency = 1
 sLabel.Text = "Parry Window: " .. string.format("%.2f", cfg.parryWindow)
 sLabel.TextColor3 = Color3.fromRGB(210, 210, 230)
-sLabel.TextSize = 14
+sLabel.TextSize = 13
 sLabel.Font = Enum.Font.Gotham
 sLabel.TextXAlignment = Enum.TextXAlignment.Left
 sLabel.ZIndex = 6
 sLabel.Parent = sliderRow
 
 local sliderBg = Instance.new("Frame")
-sliderBg.Size = UDim2.new(1, -24, 0, 6)
-sliderBg.Position = UDim2.new(0, 12, 0, 38)
+sliderBg.Size = UDim2.new(1, -20, 0, 6)
+sliderBg.Position = UDim2.new(0, 10, 0, 34)
 sliderBg.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
 sliderBg.BorderSizePixel = 0
 sliderBg.ZIndex = 6
@@ -619,8 +619,8 @@ sfCorner.CornerRadius = UDim.new(1, 0)
 sfCorner.Parent = sliderFill
 
 local sliderKnob = Instance.new("Frame")
-sliderKnob.Size = UDim2.new(0, 14, 0, 14)
-sliderKnob.Position = UDim2.new((cfg.parryWindow - 0.05) / 0.35, -7, 0.5, -7)
+sliderKnob.Size = UDim2.new(0, 12, 0, 12)
+sliderKnob.Position = UDim2.new((cfg.parryWindow - 0.05) / 0.35, -6, 0.5, -6)
 sliderKnob.BackgroundColor3 = Color3.fromRGB(240, 240, 250)
 sliderKnob.BorderSizePixel = 0
 sliderKnob.ZIndex = 8
@@ -647,7 +647,7 @@ UserInputService.InputChanged:Connect(function(input)
         local val = 0.05 + rel * 0.35
         cfg.parryWindow = val
         sliderFill.Size = UDim2.new(rel, 0, 1, 0)
-        sliderKnob.Position = UDim2.new(rel, -7, 0.5, -7)
+        sliderKnob.Position = UDim2.new(rel, -6, 0.5, -6)
         sLabel.Text = "Parry Window: " .. string.format("%.2f", val)
     end
 end)
@@ -685,7 +685,7 @@ local function setMinimized(state)
     minimized = state
     if state then
         TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = UDim2.new(0, 420, 0, 40),
+            Size = UDim2.new(0, 320, 0, 36),
         }):Play()
         body.Visible = false
     else
@@ -701,8 +701,8 @@ minBtn.MouseButton1Click:Connect(function()
 end)
 
 local ball = Instance.new("TextButton")
-ball.Size = UDim2.new(0, 52, 0, 52)
-ball.Position = UDim2.new(0.5, -26, 0.5, -26)
+ball.Size = UDim2.new(0, 48, 0, 48)
+ball.Position = UDim2.new(0, 24, 0.5, -24)
 ball.BackgroundColor3 = Color3.fromRGB(60, 40, 140)
 ball.BorderSizePixel = 0
 ball.Text = ""
@@ -732,7 +732,7 @@ ballLabel.Size = UDim2.new(1, 0, 1, 0)
 ballLabel.BackgroundTransparency = 1
 ballLabel.Text = "AX"
 ballLabel.TextColor3 = Color3.fromRGB(240, 240, 250)
-ballLabel.TextSize = 16
+ballLabel.TextSize = 15
 ballLabel.Font = Enum.Font.GothamBold
 ballLabel.ZIndex = 11
 ballLabel.Parent = ball
@@ -748,12 +748,12 @@ local function toBall()
     local currentPos = main.Position
     TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
         Size = UDim2.new(0, 0, 0, 0),
-        Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 210, currentPos.Y.Scale, currentPos.Y.Offset + 190),
+        Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 160, currentPos.Y.Scale, currentPos.Y.Offset + 170),
     }):Play()
     task.wait(0.3)
     main.Visible = false
     ball.Visible = true
-    ball.Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 184, currentPos.Y.Scale, currentPos.Y.Offset + 164)
+    ball.Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 136, currentPos.Y.Scale, currentPos.Y.Offset + 146)
 end
 
 local function fromBall()
@@ -763,10 +763,10 @@ local function fromBall()
     ball.Visible = false
     main.Visible = true
     main.Size = UDim2.new(0, 0, 0, 0)
-    main.Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 184, ballPos.Y.Scale, ballPos.Y.Offset - 164)
+    main.Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 136, ballPos.Y.Scale, ballPos.Y.Offset - 146)
     TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
         Size = fullSize,
-        Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 184, ballPos.Y.Scale, ballPos.Y.Offset - 164),
+        Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 136, ballPos.Y.Scale, ballPos.Y.Offset - 146),
     }):Play()
 end
 

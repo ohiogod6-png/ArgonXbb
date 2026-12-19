@@ -46,14 +46,16 @@ function AntiDetect.jitter()
     task.wait(math.random(20, 90) / 1000)
 end
 
-if type(debug) == "table" and type(debug.info) == "function" then
-    local orig = debug.info
-    debug.info = newcclosure(function(level, ...)
-        local ok, res = pcall(orig, level + 1, ...)
-        if ok then return res end
-        return orig(level, ...)
-    end)
-end
+pcall(function()
+    if type(debug) == "table" and type(debug.info) == "function" and type(newcclosure) == "function" then
+        local orig = debug.info
+        debug.info = newcclosure(function(level, ...)
+            local ok, res = pcall(orig, level + 1, ...)
+            if ok then return res end
+            return orig(level, ...)
+        end)
+    end
+end)
 
 pcall(function()
     local env = getfenv(0)
@@ -71,20 +73,15 @@ local STAFF_NAMES = {
 
 local function looksLikeStaff(plr)
     local n = plr.Name:lower()
-    local dn = plr.DisplayName:lower()
+    local dn = (plr.DisplayName or ""):lower()
     for _, kw in ipairs(STAFF_NAMES) do
         if n:find(kw, 1, true) or dn:find(kw, 1, true) then
             return true, "name:" .. kw
         end
     end
-    if plr:GetRankInGroup(1200769) >= 1 then
+    local ok, rank = pcall(function() return plr:GetRankInGroup(1200769) end)
+    if ok and rank and rank >= 1 then
         return true, "roblox_group"
-    end
-    local ok, inGroup = pcall(function()
-        return plr:IsInGroup(1200769)
-    end)
-    if ok and inGroup then
-        return true, "roblox_group_member"
     end
     return false
 end
@@ -157,7 +154,7 @@ local function checkForStaff()
         if plr ~= LocalPlayer then
             local isStaff, reason = looksLikeStaff(plr)
             if isStaff then
-                print(string.format("[staff] %s detected (%s) — hopping", plr.Name, reason))
+                print(string.format("[staff] %s detected (%s)", plr.Name, reason))
                 if cfg.autoHop and tick() - lastHop > 5 then
                     lastHop = tick()
                     task.spawn(serverHop)
@@ -173,7 +170,7 @@ Players.PlayerAdded:Connect(function(plr)
     task.wait(1)
     local isStaff, reason = looksLikeStaff(plr)
     if isStaff then
-        print(string.format("[staff] %s joined (%s) — hopping", plr.Name, reason))
+        print(string.format("[staff] %s joined (%s)", plr.Name, reason))
         if cfg.autoHop then
             task.spawn(serverHop)
         end
@@ -242,13 +239,15 @@ function MathParry.eta(rootPos)
         end
     end
 
-    return t, v.Magnitude, acc.Magnitude
+    return t
 end
 
 local function realBall(b)
     if typeof(b) ~= "Instance" then return false end
     if not b:IsA("BasePart") then return false end
-    if not b:IsDescendantOf(Workspace.Balls) then return false end
+    local balls = Workspace:FindFirstChild("Balls")
+    if not balls then return false end
+    if not b:IsDescendantOf(balls) then return false end
     return b:GetAttribute("realBall") == true
 end
 
@@ -295,6 +294,7 @@ local function watchBall(ball)
         if dt <= 0 then return end
 
         local pos = ball.Position
+        local prevPos = lastBallPos
         lastBallPos = pos
         lastBallTime = now
         MathParry.push(now, pos)
@@ -315,15 +315,12 @@ local function watchBall(ball)
         if cfg.mathParry then
             local eta = MathParry.eta(root.Position)
             if eta and eta > 0 and eta <= cfg.parryWindow then
-                if cfg.verbose then
-                    print(string.format("[math] eta=%.3f", eta))
-                end
                 parry()
                 return
             end
         end
 
-        local velocity = (pos - lastBallPos).Magnitude / dt
+        local velocity = (pos - prevPos).Magnitude / dt
         if velocity > 0 then
             local tta = distance / velocity
             if tta <= cfg.parryWindow then
@@ -559,10 +556,10 @@ local function makeToggle(label, key, y)
     toggle.MouseButton1Click:Connect(function()
         cfg[key] = not cfg[key]
         TweenService:Create(toggle, TweenInfo.new(0.15), {
-            BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65)
+            BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65),
         }):Play()
         TweenService:Create(knob, TweenInfo.new(0.15), {
-            Position = cfg[key] and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+            Position = cfg[key] and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9),
         }):Play()
     end)
 end
@@ -683,18 +680,17 @@ end)
 local minimized = false
 local asBall = false
 local fullSize = main.Size
-local fullPos = main.Position
 
 local function setMinimized(state)
     minimized = state
     if state then
         TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = UDim2.new(0, 420, 0, 40)
+            Size = UDim2.new(0, 420, 0, 40),
         }):Play()
         body.Visible = false
     else
         TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = fullSize
+            Size = fullSize,
         }):Play()
         body.Visible = true
     end
@@ -778,9 +774,7 @@ closeBtn.MouseButton1Click:Connect(toBall)
 ball.MouseButton1Click:Connect(fromBall)
 
 local ballsFolder = Workspace:WaitForChild("Balls", 10)
-if not ballsFolder then
-    warn("[bladeball] workspace.Balls not found")
-else
+if ballsFolder then
     for _, b in ipairs(ballsFolder:GetChildren()) do
         watchBall(b)
     end
@@ -788,6 +782,8 @@ else
         task.wait(0.05)
         watchBall(b)
     end)
+else
+    warn("[bladeball] workspace.Balls not found")
 end
 
 task.spawn(function()

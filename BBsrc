@@ -1,803 +1,977 @@
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local VirtualInputManager = game:GetService("VirtualInputManager")
-local Workspace = game:GetService("Workspace")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
-local TeleportService = game:GetService("TeleportService")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
-local LocalPlayer = Players.LocalPlayer
+local LP = Players.LocalPlayer
 
-local cfg = {
-    parryWindow = 0.18,
-    panicDistance = 12,
-    parryCooldown = 0.08,
-    autoParry = true,
-    autoCollect = true,
-    autoWalkToCoin = true,
-    autoHop = true,
-    mathParry = true,
-    verbose = false,
+local G = (getgenv and getgenv()) or _G
+if G.__ArgonX and G.__ArgonX.kill then pcall(G.__ArgonX.kill) end
+G.__ArgonX = { conns = {}, gui = nil }
+local function track(c) table.insert(G.__ArgonX.conns, c); return c end
+
+local DISCORD = "https://discord.gg/argonhubx"
+
+local T = {
+    bg = Color3.fromRGB(10, 10, 13),
+    glass = Color3.fromRGB(22, 22, 28),
+    glass2 = Color3.fromRGB(27, 27, 34),
+    glass3 = Color3.fromRGB(40, 40, 49),
+    text = Color3.fromRGB(244, 244, 250),
+    sub = Color3.fromRGB(152, 152, 164),
+    dim = Color3.fromRGB(102, 102, 114),
+    red = Color3.fromRGB(198, 30, 40),
+    redSoft = Color3.fromRGB(255, 72, 72),
+    green = Color3.fromRGB(70, 200, 120),
+    off = Color3.fromRGB(60, 60, 68),
 }
 
-local lastParry = 0
-local lastBallPos, lastBallTime = nil, 0
-local active = true
-
-local AntiDetect = {}
-local _bucket = { tokens = 10, last = os.clock() }
-
-function AntiDetect.throttle()
-    local now = os.clock()
-    local elapsed = now - _bucket.last
-    _bucket.tokens = math.min(10, _bucket.tokens + elapsed * 3)
-    _bucket.last = now
-    if _bucket.tokens < 1 then
-        task.wait((1 - _bucket.tokens) / 3)
-        _bucket.tokens = 0
-    else
-        _bucket.tokens = _bucket.tokens - 1
-    end
+local function new(cls, props)
+    local o = Instance.new(cls)
+    for k, v in pairs(props or {}) do o[k] = v end
+    return o
+end
+local function corner(p, r) return new("UICorner", { CornerRadius = UDim.new(0, r or 8), Parent = p }) end
+local function pad(p, l, r, t, b)
+    return new("UIPadding", { PaddingLeft = UDim.new(0, l), PaddingRight = UDim.new(0, r), PaddingTop = UDim.new(0, t), PaddingBottom = UDim.new(0, b), Parent = p })
+end
+local function list(p, gap)
+    return new("UIListLayout", { FillDirection = Enum.FillDirection.Vertical, Padding = UDim.new(0, gap or 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = p })
+end
+local function glassCard(frame, radius)
+    corner(frame, radius or 10)
+    new("UIGradient", { Parent = frame, Rotation = 90, Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(33, 33, 41)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 14, 18)),
+    }) })
+    new("UIStroke", { Parent = frame, Color = Color3.fromRGB(255, 255, 255), Transparency = 0.86, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+    new("UIStroke", { Parent = frame, Color = T.red, Transparency = 0.90, Thickness = 1.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+end
+local function keyName(v)
+    if typeof(v) == "EnumItem" then return v.Name end
+    return tostring(v or "?")
+end
+local function fmt(v, d)
+    if not d or d <= 0 then return tostring(math.floor(v + 0.5)) end
+    local m = 10 ^ d
+    return string.format("%." .. d .. "f", math.floor(v * m + 0.5) / m)
 end
 
-function AntiDetect.jitter()
-    task.wait(math.random(20, 90) / 1000)
+-- logs
+local Logs = {}
+local logListeners = {}
+local function log(msg, level)
+    local e = { t = os.date("%H:%M:%S"), msg = tostring(msg), level = level or "info" }
+    table.insert(Logs, e)
+    if #Logs > 250 then table.remove(Logs, 1) end
+    for _, fn in ipairs(logListeners) do pcall(fn, e) end
 end
 
-pcall(function()
-    if type(debug) == "table" and type(debug.info) == "function" and type(newcclosure) == "function" then
-        local orig = debug.info
-        debug.info = newcclosure(function(level, ...)
-            local ok, res = pcall(orig, level + 1, ...)
-            if ok then return res end
-            return orig(level, ...)
-        end)
-    end
-end)
-
-pcall(function()
-    local env = getfenv(0)
-    if type(env) == "table" then
-        for _, k in ipairs({"syn", "http_request", "request", "fluxus", "krnl"}) do
-            if env[k] ~= nil then env["_" .. k] = env[k] end
-        end
-    end
-end)
-
-local STAFF_NAMES = {
-    "wren", "mod", "admin", "staff", "dev", "developer",
-    "owner", "moderator", "support", "roblox",
+-- aim state
+local Aim = {
+    enabled = true, aimKey = Enum.KeyCode.E,
+    gainFar = 0.28, gainClose = 0.52, closePx = 70,
+    smooth = 0.42, response = 11, maxStep = 55,
+    reaction = 0.08, wiggle = 1.8, wiggleSpeed = 5.5,
+    stopChance = 0.012, stopDuration = 0.045,
+    overshootChance = 0.25, overshootMin = 55, overshootScale = 1.10,
+    curveRadius = 20,
+    trigEnabled = true, trigMode = "Hold", trigRadius = 28,
+    trigDelay = 0.02, trigCps = 12, trigHoldOnlyAim = true,
+    smoothSwitch = false, smoothA = 0.35, smoothB = 0.70, smoothC = 1.20,
+    switchMin = 0.4, switchMax = 1.8,
+    mobileBtn = false,
 }
+local AIM_DEFAULT = {}
+for k, v in pairs(Aim) do AIM_DEFAULT[k] = v end
 
-local function looksLikeStaff(plr)
-    local n = plr.Name:lower()
-    local dn = (plr.DisplayName or ""):lower()
-    for _, kw in ipairs(STAFF_NAMES) do
-        if n:find(kw, 1, true) or dn:find(kw, 1, true) then
-            return true, "name:" .. kw
+-- config
+local CFG = { values = {}, keybinds = {}, activeTab = "Home" }
+local AUTO_FILE = "argonx_auto.json"
+local PRESET_DIR = "argonx_presets"
+pcall(function() if makefolder and not isfolder(PRESET_DIR) then makefolder(PRESET_DIR) end end)
+
+local refreshList = {}
+local function refreshAll()
+    for _, f in ipairs(refreshList) do pcall(f) end
+end
+
+local function ser(v)
+    if typeof(v) == "EnumItem" then return { __enum = tostring(v.EnumType), name = v.Name } end
+    return v
+end
+local function deser(v)
+    if type(v) == "table" and v.__enum and v.name then
+        local ok, ev = pcall(function() return Enum[v.__enum][v.name] end)
+        if ok then return ev end
+    end
+    return v
+end
+local function sanitize(n) return (n:gsub("[^%w_%- ]", "_")) end
+
+local function pack()
+    local d = { ui = CFG.values, keybinds = CFG.keybinds, activeTab = CFG.activeTab, aim = {} }
+    for k, v in pairs(Aim) do d.aim[k] = ser(v) end
+    return HttpService:JSONEncode(d)
+end
+
+local function applyData(data)
+    if type(data) ~= "table" then return false end
+    if type(data.aim) == "table" then
+        for k, v in pairs(data.aim) do if Aim[k] ~= nil then Aim[k] = deser(v) end end
+    end
+    if type(data.ui) == "table" then CFG.values = data.ui end
+    if type(data.keybinds) == "table" then CFG.keybinds = data.keybinds end
+    if type(data.activeTab) == "string" then CFG.activeTab = data.activeTab end
+    refreshAll()
+    return true
+end
+
+local function savePreset(name)
+    local s = sanitize(name)
+    local ok = pcall(function() writefile(PRESET_DIR .. "/" .. s .. ".json", pack()) end)
+    log(ok and ("preset saved: " .. s) or ("preset save failed: " .. s), ok and "ok" or "err")
+    return ok
+end
+
+local function loadPreset(name)
+    local s = sanitize(name)
+    local path = PRESET_DIR .. "/" .. s .. ".json"
+    local ok, raw = pcall(function() if isfile and isfile(path) then return readfile(path) end return nil end)
+    if not ok or not raw then log("preset not found: " .. s, "err") return false end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok2 or type(data) ~= "table" then log("preset corrupt: " .. s, "err") return false end
+    applyData(data)
+    log("preset loaded: " .. s, "ok")
+    return true
+end
+
+local function listPresets()
+    local out = {}
+    local ok, files = pcall(function()
+        if listfiles and isfolder and isfolder(PRESET_DIR) then return listfiles(PRESET_DIR) end
+        return {}
+    end)
+    if ok and files then
+        for _, f in ipairs(files) do
+            local name = f:match("([^/\\]+)%.json$")
+            if name then table.insert(out, name) end
         end
     end
-    local ok, rank = pcall(function() return plr:GetRankInGroup(1200769) end)
-    if ok and rank and rank >= 1 then
-        return true, "roblox_group"
-    end
+    table.sort(out)
+    return out
+end
+
+local function deletePreset(name)
+    local s = sanitize(name)
+    local ok = pcall(function() delfile(PRESET_DIR .. "/" .. s .. ".json") end)
+    log(ok and ("preset deleted: " .. s) or ("delete failed: " .. s), ok and "ok" or "err")
+    return ok
+end
+
+local function saveAuto()
+    local ok = pcall(function() writefile(AUTO_FILE, pack()) end)
+    log(ok and "auto config saved" or "auto config save failed", ok and "ok" or "err")
+end
+
+local function loadAuto()
+    local ok, raw = pcall(function() if isfile and isfile(AUTO_FILE) then return readfile(AUTO_FILE) end return nil end)
+    if not ok or not raw then return false end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if ok2 and type(data) == "table" then applyData(data) return true end
     return false
 end
 
-local function getHttp()
-    return (syn and syn.request)
-        or (http and http.request)
-        or http_request
-        or (fluxus and fluxus.request)
-        or request
+-- aim runtime
+local aiming = false
+local accX, accY, stepX, stepY = 0, 0, 0, 0
+local startT, phase = 0, 0
+local doOvershoot, overshootDone = false, false
+local lastTarget, stopUntil = nil, 0
+local wiggleX, wiggleY = 0, 0
+local trigHolding = false
+local nextClick, trigStart = 0, 0
+local activeSmooth = Aim.smooth
+local nextSwitchAt, lastSmoothIdx = 0, 0
+local mobileAimHeld = false
+
+local hasMove = type(mousemoverel) == "function"
+if not hasMove then log("mousemoverel unavailable", "err") end
+
+local function mouseDown() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1) end) end
+local function mouseUp() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1) end) end
+local function clickOnce() mouseDown(); task.delay(0.02, mouseUp) end
+
+local function pickRandomSmooth()
+    local vals = { Aim.smoothA, Aim.smoothB, Aim.smoothC }
+    local idx = math.random(1, 3)
+    if idx == lastSmoothIdx then
+        idx = (idx % 3) + 1
+        if math.random() < 0.5 then idx = math.random(1, 3) end
+    end
+    lastSmoothIdx = idx
+    return vals[idx], idx
 end
 
-local function serverHop()
-    local http = getHttp()
-    if not http then
-        warn("[hop] no HTTP function available")
-        return false
-    end
-
-    local placeId = game.PlaceId
-    local jobId = game.JobId
-    local url = string.format(
-        "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100&excludeFullGames=true",
-        placeId
-    )
-
-    local ok, res = pcall(function()
-        return http({ Url = url })
-    end)
-    if not ok or not res or not res.Body then
-        warn("[hop] request failed")
-        return false
-    end
-
-    local ok2, body = pcall(function()
-        return HttpService:JSONDecode(res.Body)
-    end)
-    if not ok2 or not body or not body.data then
-        warn("[hop] decode failed")
-        return false
-    end
-
-    local candidates = {}
-    for _, s in ipairs(body.data) do
-        if tonumber(s.playing) and tonumber(s.maxPlayers)
-            and s.playing < s.maxPlayers and s.id ~= jobId then
-            table.insert(candidates, s.id)
-        end
-    end
-    if #candidates == 0 then
-        warn("[hop] no candidate servers")
-        return false
-    end
-
-    local target = candidates[math.random(1, #candidates)]
-    local teleOk, err = pcall(function()
-        TeleportService:TeleportToPlaceInstance(placeId, target, LocalPlayer)
-    end)
-    if teleOk then
-        print("[hop] hopping to " .. target)
-    else
-        warn("[hop] teleport failed: " .. tostring(err))
-    end
-    return teleOk
+local function startAim()
+    if not Aim.enabled or aiming then return end
+    aiming = true
+    accX, accY = 0, 0
+    stepX, stepY = 0, 0
+    startT = os.clock()
+    phase = math.random() * 100
+    doOvershoot = math.random() < Aim.overshootChance
+    overshootDone = false
+    lastTarget = nil
+    stopUntil = 0
+    wiggleX, wiggleY = 0, 0
+    trigStart = os.clock()
+    activeSmooth = Aim.smoothSwitch and Aim.smoothA or Aim.smooth
+    nextSwitchAt = os.clock() + Aim.switchMin + math.random() * math.max(Aim.switchMax - Aim.switchMin, 0)
+    lastSmoothIdx = 1
+    log("aim engaged")
 end
 
-local lastHop = 0
-local function checkForStaff()
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then
-            local isStaff, reason = looksLikeStaff(plr)
-            if isStaff then
-                print(string.format("[staff] %s detected (%s)", plr.Name, reason))
-                if cfg.autoHop and tick() - lastHop > 5 then
-                    lastHop = tick()
-                    task.spawn(serverHop)
-                end
-                return true
-            end
-        end
-    end
-    return false
+local function stopAim()
+    if not aiming then return end
+    aiming = false
+    accX, accY = 0, 0
+    stepX, stepY = 0, 0
+    lastTarget = nil
+    if trigHolding then mouseUp(); trigHolding = false end
+    log("aim released")
 end
 
-Players.PlayerAdded:Connect(function(plr)
-    task.wait(1)
-    local isStaff, reason = looksLikeStaff(plr)
-    if isStaff then
-        print(string.format("[staff] %s joined (%s)", plr.Name, reason))
-        if cfg.autoHop then
-            task.spawn(serverHop)
-        end
-    end
-end)
-
-local MathParry = {}
-MathParry.samples = {}
-MathParry.maxSamples = 6
-MathParry.ball = nil
-
-function MathParry.reset(ball)
-    MathParry.ball = ball
-    MathParry.samples = {}
+-- ui root
+local parentGui
+do
+    local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+    parentGui = (ok and cg) or LP:WaitForChild("PlayerGui")
 end
 
-function MathParry.push(t, pos)
-    local s = MathParry.samples
-    table.insert(s, { t = t, pos = pos })
-    if #s > MathParry.maxSamples then
-        table.remove(s, 1)
-    end
-end
-
-function MathParry.eta(rootPos)
-    local s = MathParry.samples
-    if #s < 3 then return nil end
-
-    local n = #s
-    local p0, p1, p2 = s[n - 2], s[n - 1], s[n]
-    local dt1 = p1.t - p0.t
-    local dt2 = p2.t - p1.t
-    if dt1 <= 0 or dt2 <= 0 then return nil end
-
-    local v1 = (p1.pos - p0.pos) / dt1
-    local v2 = (p2.pos - p1.pos) / dt2
-    local a = (v2 - v1) / ((dt1 + dt2) * 0.5)
-
-    local r = p2.pos - rootPos
-    local v = v2
-    local acc = a
-
-    local dir = v.Magnitude > 1e-4 and v.Unit or Vector3.zero
-    local r_proj = r:Dot(dir)
-    local v_proj = v:Dot(dir)
-    local a_proj = acc:Dot(dir)
-
-    local t = nil
-    if math.abs(a_proj) < 1e-3 then
-        if math.abs(v_proj) > 1e-3 then
-            t = -r_proj / v_proj
-        end
-    else
-        local disc = v_proj * v_proj - 4 * 0.5 * a_proj * r_proj
-        if disc >= 0 then
-            local sd = math.sqrt(disc)
-            local t1 = (-v_proj - sd) / (2 * 0.5 * a_proj)
-            local t2 = (-v_proj + sd) / (2 * 0.5 * a_proj)
-            if t1 > 0 and t2 > 0 then
-                t = math.min(t1, t2)
-            elseif t1 > 0 then
-                t = t1
-            elseif t2 > 0 then
-                t = t2
-            end
-        end
-    end
-
-    return t
-end
-
-local function realBall(b)
-    if typeof(b) ~= "Instance" then return false end
-    if not b:IsA("BasePart") then return false end
-    local balls = Workspace:FindFirstChild("Balls")
-    if not balls then return false end
-    if not b:IsDescendantOf(balls) then return false end
-    return b:GetAttribute("realBall") == true
-end
-
-local function parry()
-    local now = tick()
-    if now - lastParry < cfg.parryCooldown then return end
-    lastParry = now
-
-    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-    if remotes then
-        for _, name in ipairs({"Parry", "ParryRemote", "ParryEvent", "Block"}) do
-            local r = remotes:FindFirstChild(name)
-            if r and r:IsA("RemoteEvent") then
-                AntiDetect.throttle()
-                pcall(function() r:FireServer() end)
-                return
-            end
-        end
-    end
-
-    AntiDetect.throttle()
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
-        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
-    end)
-end
-
-local function watchBall(ball)
-    if not realBall(ball) then return end
-    lastBallPos = ball.Position
-    lastBallTime = tick()
-    MathParry.reset(ball)
-
-    local conn
-    conn = ball:GetPropertyChangedSignal("Position"):Connect(function()
-        if not active then return end
-        if not ball.Parent then
-            if conn then conn:Disconnect() end
-            return
-        end
-
-        local now = tick()
-        local dt = now - lastBallTime
-        if dt <= 0 then return end
-
-        local pos = ball.Position
-        local prevPos = lastBallPos
-        lastBallPos = pos
-        lastBallTime = now
-        MathParry.push(now, pos)
-
-        if not cfg.autoParry then return end
-
-        local char = LocalPlayer.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-
-        local distance = (pos - root.Position).Magnitude
-
-        if distance <= cfg.panicDistance then
-            parry()
-            return
-        end
-
-        if cfg.mathParry then
-            local eta = MathParry.eta(root.Position)
-            if eta and eta > 0 and eta <= cfg.parryWindow then
-                parry()
-                return
-            end
-        end
-
-        local velocity = (pos - prevPos).Magnitude / dt
-        if velocity > 0 then
-            local tta = distance / velocity
-            if tta <= cfg.parryWindow then
-                parry()
-            end
-        end
-    end)
-end
-
-local function collectCoins()
-    if not cfg.autoCollect then return end
-    local char = LocalPlayer.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-
-    for _, d in ipairs(Workspace:GetDescendants()) do
-        if d:IsA("BasePart") then
-            local n = d.Name:lower()
-            local isCoin = n:find("coin") or n:find("reward")
-                or d:GetAttribute("Coin") == true
-            if isCoin then
-                local dist = (d.Position - root.Position).Magnitude
-                if dist <= 8 then return end
-                if cfg.autoWalkToCoin then
-                    local steps = math.clamp(math.floor(dist / 4), 1, 25)
-                    for i = 1, steps do
-                        local target = root.Position:Lerp(d.Position, i / steps)
-                        root.CFrame = CFrame.new(target)
-                        task.wait(0.02)
-                    end
-                    return
-                end
-            end
-        end
-    end
-end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "ArgonX"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 320, 0, 340)
-main.Position = UDim2.new(0, 24, 0.5, -170)
-main.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
-main.BorderSizePixel = 0
-main.ClipsDescendants = true
-main.Parent = gui
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 10)
-corner.Parent = main
-
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(60, 60, 80)
-stroke.Thickness = 1
-stroke.Transparency = 0.3
-stroke.Parent = main
-
-local bg = Instance.new("Frame")
-bg.Size = UDim2.new(1, 0, 1, 0)
-bg.BackgroundColor3 = Color3.fromRGB(8, 8, 12)
-bg.BorderSizePixel = 0
-bg.ZIndex = 1
-bg.Parent = main
-
-local bgCorner = Instance.new("UICorner")
-bgCorner.CornerRadius = UDim.new(0, 10)
-bgCorner.Parent = bg
-
-local blobs = {}
-local blobColors = {
-    Color3.fromRGB(80, 40, 200),
-    Color3.fromRGB(200, 40, 120),
-    Color3.fromRGB(40, 140, 220),
-    Color3.fromRGB(120, 60, 240),
-}
-
-for i = 1, 4 do
-    local blob = Instance.new("Frame")
-    blob.Size = UDim2.new(0, 140, 0, 140)
-    blob.BackgroundColor3 = blobColors[i]
-    blob.BackgroundTransparency = 0.75
-    blob.BorderSizePixel = 0
-    blob.ZIndex = 2
-    blob.Parent = bg
-
-    local bc = Instance.new("UICorner")
-    bc.CornerRadius = UDim.new(1, 0)
-    bc.Parent = blob
-
-    local grad = Instance.new("UIGradient")
-    grad.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 0.5),
-        NumberSequenceKeypoint.new(1, 1),
-    })
-    grad.Parent = blob
-
-    blobs[i] = {
-        frame = blob,
-        phase = math.random() * math.pi * 2,
-        speed = 0.3 + math.random() * 0.4,
-        radiusX = 0.35 + math.random() * 0.15,
-        radiusY = 0.35 + math.random() * 0.15,
-    }
-end
-
-RunService.RenderStepped:Connect(function()
-    local t = tick()
-    for _, b in ipairs(blobs) do
-        local x = 0.5 + math.cos(t * b.speed + b.phase) * b.radiusX
-        local y = 0.5 + math.sin(t * b.speed * 0.8 + b.phase) * b.radiusY
-        b.frame.Position = UDim2.new(x, -70, y, -70)
-    end
-end)
-
-local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, 0, 0, 36)
-topBar.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
-topBar.BackgroundTransparency = 0.2
-topBar.BorderSizePixel = 0
-topBar.ZIndex = 5
-topBar.Parent = main
-
-local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 10)
-topCorner.Parent = topBar
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -90, 1, 0)
-title.Position = UDim2.new(0, 12, 0, 0)
-title.BackgroundTransparency = 1
-title.Text = "Argon X"
-title.TextColor3 = Color3.fromRGB(230, 230, 240)
-title.TextSize = 16
-title.Font = Enum.Font.GothamBold
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.ZIndex = 6
-title.Parent = topBar
-
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 24, 0, 24)
-minBtn.Position = UDim2.new(1, -58, 0.5, -12)
-minBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
-minBtn.BorderSizePixel = 0
-minBtn.Text = "–"
-minBtn.TextColor3 = Color3.fromRGB(200, 200, 220)
-minBtn.TextSize = 16
-minBtn.Font = Enum.Font.GothamBold
-minBtn.ZIndex = 7
-minBtn.Parent = topBar
-
-local minCorner = Instance.new("UICorner")
-minCorner.CornerRadius = UDim.new(0, 6)
-minCorner.Parent = minBtn
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 24, 0, 24)
-closeBtn.Position = UDim2.new(1, -30, 0.5, -12)
-closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 70)
-closeBtn.BorderSizePixel = 0
-closeBtn.Text = "×"
-closeBtn.TextColor3 = Color3.fromRGB(240, 240, 250)
-closeBtn.TextSize = 16
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.ZIndex = 7
-closeBtn.Parent = topBar
-
-local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 6)
-closeCorner.Parent = closeBtn
-
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -24, 1, -48)
-body.Position = UDim2.new(0, 12, 0, 42)
-body.BackgroundTransparency = 1
-body.ZIndex = 4
-body.Parent = main
-
-local function makeToggle(label, key, y)
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 32)
-    row.Position = UDim2.new(0, 0, 0, y)
-    row.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
-    row.BackgroundTransparency = 0.3
-    row.BorderSizePixel = 0
-    row.ZIndex = 5
-    row.Parent = body
-
-    local rc = Instance.new("UICorner")
-    rc.CornerRadius = UDim.new(0, 8)
-    rc.Parent = row
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -60, 1, 0)
-    lbl.Position = UDim2.new(0, 10, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = label
-    lbl.TextColor3 = Color3.fromRGB(210, 210, 230)
-    lbl.TextSize = 13
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 6
-    lbl.Parent = row
-
-    local toggle = Instance.new("TextButton")
-    toggle.Size = UDim2.new(0, 40, 0, 20)
-    toggle.Position = UDim2.new(1, -46, 0.5, -10)
-    toggle.BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65)
-    toggle.BorderSizePixel = 0
-    toggle.Text = ""
-    toggle.ZIndex = 6
-    toggle.Parent = row
-
-    local tc = Instance.new("UICorner")
-    tc.CornerRadius = UDim.new(1, 0)
-    tc.Parent = toggle
-
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 16, 0, 16)
-    knob.Position = cfg[key] and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
-    knob.BackgroundColor3 = Color3.fromRGB(240, 240, 250)
-    knob.BorderSizePixel = 0
-    knob.ZIndex = 7
-    knob.Parent = toggle
-
-    local kc = Instance.new("UICorner")
-    kc.CornerRadius = UDim.new(1, 0)
-    kc.Parent = knob
-
-    toggle.MouseButton1Click:Connect(function()
-        cfg[key] = not cfg[key]
-        TweenService:Create(toggle, TweenInfo.new(0.15), {
-            BackgroundColor3 = cfg[key] and Color3.fromRGB(80, 180, 120) or Color3.fromRGB(50, 50, 65),
-        }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.15), {
-            Position = cfg[key] and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8),
-        }):Play()
-    end)
-end
-
-makeToggle("Auto Parry", "autoParry", 0)
-makeToggle("Auto Collect Coins", "autoCollect", 40)
-makeToggle("Walk To Coin", "autoWalkToCoin", 80)
-makeToggle("Auto Server Hop (Staff)", "autoHop", 120)
-makeToggle("Math Parry (Curve)", "mathParry", 160)
-
-local sliderRow = Instance.new("Frame")
-sliderRow.Size = UDim2.new(1, 0, 0, 52)
-sliderRow.Position = UDim2.new(0, 0, 0, 204)
-sliderRow.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
-sliderRow.BackgroundTransparency = 0.3
-sliderRow.BorderSizePixel = 0
-sliderRow.ZIndex = 5
-sliderRow.Parent = body
-
-local src = Instance.new("UICorner")
-src.CornerRadius = UDim.new(0, 8)
-src.Parent = sliderRow
-
-local sLabel = Instance.new("TextLabel")
-sLabel.Size = UDim2.new(1, -20, 0, 18)
-sLabel.Position = UDim2.new(0, 10, 0, 6)
-sLabel.BackgroundTransparency = 1
-sLabel.Text = "Parry Window: " .. string.format("%.2f", cfg.parryWindow)
-sLabel.TextColor3 = Color3.fromRGB(210, 210, 230)
-sLabel.TextSize = 13
-sLabel.Font = Enum.Font.Gotham
-sLabel.TextXAlignment = Enum.TextXAlignment.Left
-sLabel.ZIndex = 6
-sLabel.Parent = sliderRow
-
-local sliderBg = Instance.new("Frame")
-sliderBg.Size = UDim2.new(1, -20, 0, 6)
-sliderBg.Position = UDim2.new(0, 10, 0, 34)
-sliderBg.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
-sliderBg.BorderSizePixel = 0
-sliderBg.ZIndex = 6
-sliderBg.Parent = sliderRow
-
-local sbCorner = Instance.new("UICorner")
-sbCorner.CornerRadius = UDim.new(1, 0)
-sbCorner.Parent = sliderBg
-
-local sliderFill = Instance.new("Frame")
-sliderFill.Size = UDim2.new((cfg.parryWindow - 0.05) / 0.35, 0, 1, 0)
-sliderFill.BackgroundColor3 = Color3.fromRGB(120, 90, 240)
-sliderFill.BorderSizePixel = 0
-sliderFill.ZIndex = 7
-sliderFill.Parent = sliderBg
-
-local sfCorner = Instance.new("UICorner")
-sfCorner.CornerRadius = UDim.new(1, 0)
-sfCorner.Parent = sliderFill
-
-local sliderKnob = Instance.new("Frame")
-sliderKnob.Size = UDim2.new(0, 12, 0, 12)
-sliderKnob.Position = UDim2.new((cfg.parryWindow - 0.05) / 0.35, -6, 0.5, -6)
-sliderKnob.BackgroundColor3 = Color3.fromRGB(240, 240, 250)
-sliderKnob.BorderSizePixel = 0
-sliderKnob.ZIndex = 8
-sliderKnob.Parent = sliderBg
-
-local skCorner = Instance.new("UICorner")
-skCorner.CornerRadius = UDim.new(1, 0)
-skCorner.Parent = sliderKnob
-
-local dragging = false
-sliderBg.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-    end
-end)
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
-    end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local rel = math.clamp((input.Position.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
-        local val = 0.05 + rel * 0.35
-        cfg.parryWindow = val
-        sliderFill.Size = UDim2.new(rel, 0, 1, 0)
-        sliderKnob.Position = UDim2.new(rel, -6, 0.5, -6)
-        sLabel.Text = "Parry Window: " .. string.format("%.2f", val)
-    end
-end)
-
-local barDragging = false
-local dragStart = nil
-local startPos = nil
-topBar.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        barDragging = true
-        dragStart = input.Position
-        startPos = main.Position
-    end
-end)
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        barDragging = false
-    end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if barDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - dragStart
-        main.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-        )
-    end
-end)
-
-local minimized = false
-local asBall = false
-local fullSize = main.Size
-
-local function setMinimized(state)
-    minimized = state
-    if state then
-        TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = UDim2.new(0, 320, 0, 36),
-        }):Play()
-        body.Visible = false
-    else
-        TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-            Size = fullSize,
-        }):Play()
-        body.Visible = true
-    end
-end
-
-minBtn.MouseButton1Click:Connect(function()
-    setMinimized(not minimized)
-end)
-
-local ball = Instance.new("TextButton")
-ball.Size = UDim2.new(0, 48, 0, 48)
-ball.Position = UDim2.new(0, 24, 0.5, -24)
-ball.BackgroundColor3 = Color3.fromRGB(60, 40, 140)
-ball.BorderSizePixel = 0
-ball.Text = ""
-ball.Visible = false
-ball.ZIndex = 10
-ball.Parent = gui
-
-local ballCorner = Instance.new("UICorner")
-ballCorner.CornerRadius = UDim.new(1, 0)
-ballCorner.Parent = ball
-
-local ballStroke = Instance.new("UIStroke")
-ballStroke.Color = Color3.fromRGB(120, 90, 240)
-ballStroke.Thickness = 2
-ballStroke.Transparency = 0.2
-ballStroke.Parent = ball
-
-local ballGrad = Instance.new("UIGradient")
-ballGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 90, 240)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 60, 160)),
+local gui = new("ScreenGui", {
+    Name = "ArgonX", ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    IgnoreGuiInset = true, Parent = parentGui,
 })
-ballGrad.Parent = ball
+pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
+G.__ArgonX.gui = gui
 
-local ballLabel = Instance.new("TextLabel")
-ballLabel.Size = UDim2.new(1, 0, 1, 0)
-ballLabel.BackgroundTransparency = 1
-ballLabel.Text = "AX"
-ballLabel.TextColor3 = Color3.fromRGB(240, 240, 250)
-ballLabel.TextSize = 15
-ballLabel.Font = Enum.Font.GothamBold
-ballLabel.ZIndex = 11
-ballLabel.Parent = ball
+local cam0 = workspace.CurrentCamera
+local vp = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
+local W = math.clamp(vp.X - 40, 360, 780)
+local H = math.clamp(vp.Y - 60, 360, 540)
+local SIDEBAR_W = W >= 600 and 186 or 150
 
-RunService.RenderStepped:Connect(function(dt)
-    if not asBall then return end
-    ball.Rotation = (ball.Rotation + dt * 90) % 360
+local main = new("Frame", {
+    Name = "Main", Parent = gui,
+    Size = UDim2.fromOffset(W, H),
+    Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2),
+    BackgroundColor3 = T.bg, BackgroundTransparency = 0.08,
+    BorderSizePixel = 0, Active = true, ClipsDescendants = true,
+})
+glassCard(main, 14)
+
+local glowA = new("UIStroke", { Parent = main, Color = T.red, Thickness = 3, Transparency = 0.7, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+local glowB = new("UIStroke", { Parent = main, Color = T.redSoft, Thickness = 1.4, Transparency = 0.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+task.spawn(function()
+    while gui.Parent do
+        local t = os.clock()
+        local p = 0.5 + 0.5 * math.sin(t * 1.3)
+        glowA.Transparency = 0.78 - 0.34 * p
+        glowA.Thickness = 2 + 2.2 * p
+        glowB.Transparency = 0.66 - 0.46 * p
+        glowB.Thickness = 1 + 0.9 * p
+        task.wait(1 / 30)
+    end
 end)
 
-local function toBall()
-    asBall = true
-    active = false
-    local currentPos = main.Position
-    TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
-        Size = UDim2.new(0, 0, 0, 0),
-        Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 160, currentPos.Y.Scale, currentPos.Y.Offset + 170),
-    }):Play()
-    task.wait(0.3)
-    main.Visible = false
-    ball.Visible = true
-    ball.Position = UDim2.new(currentPos.X.Scale, currentPos.X.Offset + 136, currentPos.Y.Scale, currentPos.Y.Offset + 146)
-end
-
-local function fromBall()
-    asBall = false
-    active = true
-    local ballPos = ball.Position
-    ball.Visible = false
-    main.Visible = true
-    main.Size = UDim2.new(0, 0, 0, 0)
-    main.Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 136, ballPos.Y.Scale, ballPos.Y.Offset - 146)
-    TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-        Size = fullSize,
-        Position = UDim2.new(ballPos.X.Scale, ballPos.X.Offset - 136, ballPos.Y.Scale, ballPos.Y.Offset - 146),
-    }):Play()
-end
-
-closeBtn.MouseButton1Click:Connect(toBall)
-ball.MouseButton1Click:Connect(fromBall)
-
-local ballsFolder = Workspace:WaitForChild("Balls", 10)
-if ballsFolder then
-    for _, b in ipairs(ballsFolder:GetChildren()) do
-        watchBall(b)
+local setMobileAimBtn = function(show)
+    if not gui then return end
+    local existing = gui:FindFirstChild("AimBtn")
+    if show and not existing and UIS.TouchEnabled then
+        local b = new("TextButton", { Name = "AimBtn", Parent = gui, Size = UDim2.fromOffset(68, 68), Position = UDim2.new(1, -88, 0.5, -34), BackgroundColor3 = T.red, BackgroundTransparency = 0.25, Text = "AIM", TextColor3 = T.text, Font = Enum.Font.GothamBlack, TextSize = 12, AutoButtonColor = false, ZIndex = 50 })
+        corner(b, 34)
+        new("UIStroke", { Parent = b, Color = T.redSoft, Transparency = 0.4, Thickness = 1.5 })
+        b.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then mobileAimHeld = true end
+        end)
+        b.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then mobileAimHeld = false end
+        end)
+    elseif not show and existing then
+        existing:Destroy()
+        mobileAimHeld = false
     end
-    ballsFolder.ChildAdded:Connect(function(b)
-        task.wait(0.05)
-        watchBall(b)
+end
+
+local function makeDraggable(frame, handle)
+    local dragging, dragStart, startPos = false, nil, nil
+    track(handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            local conn
+            conn = input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if conn then conn:Disconnect() end
+                end
+            end)
+        end
+    end))
+    track(UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end))
+end
+
+local function makeProfile(parent, size)
+    local av = new("Frame", { Parent = parent, Size = UDim2.fromOffset(size, size), BackgroundColor3 = T.glass3, BorderSizePixel = 0 })
+    corner(av, size / 2)
+    task.spawn(function()
+        local ok, img = pcall(function() return Players:GetUserThumbnailAsync(LP.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48) end)
+        if ok and img then
+            local il = new("ImageLabel", { Parent = av, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Image = img, ScaleType = Enum.ScaleType.Crop })
+            corner(il, size / 2)
+        end
     end)
-else
-    warn("[bladeball] workspace.Balls not found")
+    return av
 end
 
-task.spawn(function()
-    while active do
-        task.wait(2)
-        pcall(collectCoins)
+-- title bar
+local TITLE_H = 50
+local titleBar = new("Frame", { Parent = main, Size = UDim2.new(1, 0, 0, TITLE_H), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 3 })
+makeDraggable(main, titleBar)
+
+local logo = new("Frame", { Parent = titleBar, Position = UDim2.new(0, 14, 0, 12), Size = UDim2.fromOffset(26, 26), BackgroundColor3 = T.red, BorderSizePixel = 0 })
+corner(logo, 6)
+new("TextLabel", { Parent = logo, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "A", TextColor3 = T.text, Font = Enum.Font.GothamBlack, TextSize = 16 })
+new("TextLabel", { Parent = titleBar, Position = UDim2.new(0, 48, 0, 8), Size = UDim2.new(0, 200, 0, 18), BackgroundTransparency = 1, Text = "Argon X", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left })
+new("TextLabel", { Parent = titleBar, Position = UDim2.new(0, 48, 0, 25), Size = UDim2.new(0, 200, 0, 14), BackgroundTransparency = 1, Text = "by AgentX77", TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left })
+local verPill = new("TextLabel", { Parent = titleBar, Position = UDim2.new(0, 126, 0, 14), Size = UDim2.fromOffset(52, 22), BackgroundColor3 = T.red, BorderSizePixel = 0, Text = "v2.7.0", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11 })
+corner(verPill, 11)
+
+local closeBtn = new("TextButton", { Parent = titleBar, Position = UDim2.new(1, -34, 0, 11), Size = UDim2.fromOffset(24, 28), BackgroundTransparency = 1, Text = "✕", TextColor3 = T.sub, Font = Enum.Font.GothamBold, TextSize = 15, AutoButtonColor = false })
+local minBtn = new("TextButton", { Parent = titleBar, Position = UDim2.new(1, -64, 0, 11), Size = UDim2.fromOffset(24, 28), BackgroundTransparency = 1, Text = "—", TextColor3 = T.sub, Font = Enum.Font.GothamBold, TextSize = 15, AutoButtonColor = false })
+for _, b in ipairs({ closeBtn, minBtn }) do
+    b.MouseEnter:Connect(function() b.TextColor3 = T.text end)
+    b.MouseLeave:Connect(function() b.TextColor3 = T.sub end)
+end
+
+-- minimized bar
+local miniBar = new("Frame", { Parent = main, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 8 })
+makeDraggable(main, miniBar)
+local miniProfile = makeProfile(miniBar, 34)
+miniProfile.Position = UDim2.new(0, 12, 0.5, -17)
+new("TextLabel", { Parent = miniBar, Position = UDim2.new(0, 56, 0.5, -17), Size = UDim2.new(0, 180, 0, 18), BackgroundTransparency = 1, Text = "Argon X", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left })
+new("TextLabel", { Parent = miniBar, Position = UDim2.new(0, 56, 0.5, 1), Size = UDim2.new(0, 180, 0, 14), BackgroundTransparency = 1, Text = "minimized · click ▣ to restore", TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left })
+local restoreBtn = new("TextButton", { Parent = miniBar, Position = UDim2.new(1, -42, 0.5, -14), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = T.glass3, BackgroundTransparency = 0.25, Text = "▣", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 14, AutoButtonColor = false })
+corner(restoreBtn, 7)
+
+-- sidebar
+local sidebar = new("Frame", { Parent = main, Position = UDim2.new(0, 0, 0, TITLE_H), Size = UDim2.new(0, SIDEBAR_W, 1, -TITLE_H), BackgroundColor3 = T.glass, BackgroundTransparency = 0.35, BorderSizePixel = 0 })
+new("Frame", { Parent = sidebar, Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = T.red, BackgroundTransparency = 0.85, BorderSizePixel = 0 })
+
+local searchBox = new("Frame", { Parent = sidebar, Position = UDim2.new(0, 10, 0, 10), Size = UDim2.new(1, -20, 0, 32), BackgroundColor3 = T.glass3, BackgroundTransparency = 0.45, BorderSizePixel = 0 })
+corner(searchBox, 8)
+new("TextLabel", { Parent = searchBox, Position = UDim2.new(0, 8, 0, 0), Size = UDim2.new(0, 16, 1, 0), BackgroundTransparency = 1, Text = "⌕", TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 15 })
+local searchInput = new("TextBox", { Parent = searchBox, Position = UDim2.new(0, 26, 0, 0), Size = UDim2.new(1, -34, 1, 0), BackgroundTransparency = 1, PlaceholderText = "Search", PlaceholderColor3 = T.sub, Text = "", TextColor3 = T.text, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
+
+local nav = new("ScrollingFrame", { Parent = sidebar, Position = UDim2.new(0, 0, 0, 50), Size = UDim2.new(1, 0, 1, -50 - 66), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = T.off, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y })
+pad(nav, 8, 8, 2, 6)
+list(nav, 2)
+
+local navButtons = {}
+local tabRenderers = {}
+
+local function selectTab(id)
+    CFG.activeTab = id
+    for tid, b in pairs(navButtons) do
+        local sel = (tid == id)
+        b.BackgroundTransparency = sel and 0.15 or 1
+        b.BackgroundColor3 = T.red
+        b.TextColor3 = sel and T.text or T.sub
+    end
+    for tid, fn in pairs(tabRenderers) do fn(id == tid) end
+end
+
+local NAV = {
+    { name = "Home", items = { { id = "Home", label = "Home", icon = "⌂" } } },
+    { name = "Main", items = { { id = "Aimbot", label = "Aimbot", icon = "◎" }, { id = "Configs", label = "Configs", icon = "⚙" } } },
+    { name = "Info", items = { { id = "Logs", label = "Logs", icon = "≡" }, { id = "Discord", label = "Discord", icon = "✉" } } },
+    { name = "Settings", items = { { id = "Settings", label = "Settings", icon = "✦" } } },
+}
+
+for _, def in ipairs(NAV) do
+    local hdr = new("TextButton", { Parent = nav, Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Text = "  " .. def.name, TextColor3 = T.dim, Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false })
+    local arrow = new("TextLabel", { Parent = hdr, Position = UDim2.new(1, -20, 0, 0), Size = UDim2.new(0, 18, 1, 0), BackgroundTransparency = 1, Text = "⌃", TextColor3 = T.dim, Font = Enum.Font.GothamBold, TextSize = 11 })
+    local expanded = true
+    local itemFrames = {}
+    hdr.MouseButton1Click:Connect(function()
+        expanded = not expanded
+        arrow.Text = expanded and "⌃" or "⌄"
+        for _, f in ipairs(itemFrames) do f.Visible = expanded end
+    end)
+    for _, item in ipairs(def.items) do
+        local btn = new("TextButton", { Parent = nav, Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = T.glass3, BackgroundTransparency = 1, Text = "   " .. item.icon .. "   " .. item.label, TextColor3 = T.sub, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false })
+        corner(btn, 8)
+        btn.MouseEnter:Connect(function() if CFG.activeTab ~= item.id then btn.TextColor3 = T.text end end)
+        btn.MouseLeave:Connect(function() if CFG.activeTab ~= item.id then btn.TextColor3 = T.sub end end)
+        btn.MouseButton1Click:Connect(function() selectTab(item.id) end)
+        navButtons[item.id] = btn
+        table.insert(itemFrames, btn)
+    end
+end
+
+searchInput:GetPropertyChangedSignal("Text"):Connect(function()
+    local q = searchInput.Text:lower()
+    for _, b in pairs(navButtons) do
+        b.Visible = (q == "" or b.Text:lower():find(q, 1, true) ~= nil)
     end
 end)
 
-task.spawn(function()
-    while active do
-        task.wait(3)
-        pcall(checkForStaff)
+local footer = new("Frame", { Parent = sidebar, Position = UDim2.new(0, 0, 1, -62), Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1 })
+local footProfile = makeProfile(footer, 32)
+footProfile.Position = UDim2.new(0, 12, 0, 15)
+new("TextLabel", { Parent = footer, Position = UDim2.new(0, 52, 0, 13), Size = UDim2.new(1, -60, 0, 16), BackgroundTransparency = 1, Text = LP.DisplayName, TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left })
+new("TextLabel", { Parent = footer, Position = UDim2.new(0, 52, 0, 29), Size = UDim2.new(1, -60, 0, 14), BackgroundTransparency = 1, Text = "@" .. LP.Name, TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left })
+
+-- content
+local contentWrap = new("Frame", { Parent = main, Position = UDim2.new(0, SIDEBAR_W, 0, TITLE_H), Size = UDim2.new(1, -SIDEBAR_W, 1, -TITLE_H), BackgroundTransparency = 1, BorderSizePixel = 0 })
+local contentScroll = new("ScrollingFrame", { Parent = contentWrap, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = T.off, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y })
+pad(contentScroll, 14, 14, 8, 16)
+list(contentScroll, 10)
+
+local function makeTab(id)
+    local f = new("Frame", { Parent = contentScroll, Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, AutomaticSize = Enum.AutomaticSize.Y })
+    list(f, 10)
+    tabRenderers[id] = function(show) f.Visible = show end
+    return f
+end
+
+-- widgets
+local function card(parent, title, desc, height)
+    local c = new("Frame", { Parent = parent, Size = UDim2.new(1, 0, 0, height or 62), BackgroundColor3 = T.glass2, BackgroundTransparency = 0.32, BorderSizePixel = 0 })
+    glassCard(c, 10)
+    pad(c, 14, 14, 9, 9)
+    new("TextLabel", { Parent = c, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(1, -92, 0, 18), BackgroundTransparency = 1, Text = title, TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left })
+    if desc and desc ~= "" then
+        new("TextLabel", { Parent = c, Position = UDim2.new(0, 0, 0, 18), Size = UDim2.new(1, -92, 0, 14), BackgroundTransparency = 1, Text = desc, TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left })
     end
+    return c
+end
+
+local function buildToggle(parent, title, desc, get, set, onChanged)
+    local c = card(parent, title, desc, 60)
+    local tr = new("Frame", { Parent = c, Position = UDim2.new(1, -46, 0, 8), Size = UDim2.fromOffset(46, 26), BackgroundColor3 = T.off, BorderSizePixel = 0 })
+    corner(tr, 13)
+    local kn = new("Frame", { Parent = tr, Position = UDim2.new(0, 3, 0, 3), Size = UDim2.fromOffset(20, 20), BackgroundColor3 = T.text, BorderSizePixel = 0 })
+    corner(kn, 10)
+    local function sync()
+        local s = get()
+        tr.BackgroundColor3 = s and T.green or T.off
+        kn.Position = s and UDim2.new(1, -23, 0, 3) or UDim2.new(0, 3, 0, 3)
+    end
+    sync()
+    table.insert(refreshList, sync)
+    local btn = new("TextButton", { Parent = tr, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "" })
+    btn.MouseButton1Click:Connect(function()
+        local nv = not get()
+        set(nv)
+        sync()
+        log(title .. " -> " .. tostring(nv))
+        if onChanged then pcall(onChanged, nv) end
+    end)
+    return c
+end
+
+local function findScroll(inst)
+    local p = inst.Parent
+    while p do
+        if p:IsA("ScrollingFrame") then return p end
+        p = p.Parent
+    end
+    return nil
+end
+
+local function buildSlider(parent, title, desc, minV, maxV, decimals, get, set, onChanged)
+    local c = card(parent, title, desc, 78)
+    local valLbl = new("TextLabel", { Parent = c, Position = UDim2.new(1, -44, 0, 1), Size = UDim2.fromOffset(44, 16), BackgroundTransparency = 1, Text = "", TextColor3 = T.sub, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right })
+    local bar = new("Frame", { Parent = c, Position = UDim2.new(0, 0, 0, 42), Size = UDim2.new(1, 0, 0, 8), BackgroundColor3 = T.off, BorderSizePixel = 0 })
+    corner(bar, 4)
+    local fill = new("Frame", { Parent = bar, Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = T.redSoft, BorderSizePixel = 0 })
+    corner(fill, 4)
+    local thumb = new("Frame", { Parent = bar, Position = UDim2.new(0, -6, 0.5, -6), Size = UDim2.fromOffset(12, 12), BackgroundColor3 = T.text, BorderSizePixel = 0 })
+    corner(thumb, 6)
+    local hit = new("TextButton", { Parent = bar, Position = UDim2.new(0, 0, 0.5, -10), Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, Text = "" })
+    local function refresh()
+        local v = get()
+        valLbl.Text = fmt(v, decimals)
+        local rel = math.clamp((v - minV) / math.max(maxV - minV, 1e-6), 0, 1)
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        thumb.Position = UDim2.new(rel, -6, 0.5, -6)
+    end
+    refresh()
+    table.insert(refreshList, refresh)
+    local dragging = false
+    local startVal = get()
+    local function setFromX(x)
+        local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+        local v = minV + (maxV - minV) * rel
+        if decimals and decimals > 0 then
+            local m = 10 ^ decimals
+            v = math.floor(v * m + 0.5) / m
+        else
+            v = math.floor(v + 0.5)
+        end
+        set(v)
+        refresh()
+        if onChanged then pcall(onChanged, v) end
+    end
+    hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            startVal = get()
+            local sf = findScroll(bar)
+            if sf then sf.ScrollingEnabled = false end
+            setFromX(input.Position.X)
+        end
+    end)
+    track(UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            setFromX(input.Position.X)
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            local sf = findScroll(bar)
+            if sf then sf.ScrollingEnabled = true end
+            if math.abs(get() - startVal) > 1e-9 then
+                log(title .. " -> " .. fmt(get(), decimals))
+            end
+        end
+    end))
+    return c
+end
+
+local function buildKeybind(parent, title, desc, get, set)
+    local c = card(parent, title, desc, 60)
+    local pill = new("TextButton", { Parent = c, Position = UDim2.new(1, -44, 0, 10), Size = UDim2.fromOffset(44, 28), BackgroundColor3 = T.glass3, BackgroundTransparency = 0.3, Text = "", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false })
+    corner(pill, 6)
+    local function refresh() pill.Text = keyName(get()) end
+    refresh()
+    table.insert(refreshList, refresh)
+    local listening = false
+    pill.MouseButton1Click:Connect(function()
+        listening = true
+        pill.Text = "..."
+    end)
+    track(UIS.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if listening and input.UserInputType == Enum.UserInputType.Keyboard then
+            listening = false
+            set(input.KeyCode)
+            refresh()
+            log(title .. " -> " .. input.KeyCode.Name)
+        end
+    end))
+    return c
+end
+
+local function buildDropdown(parent, title, desc, options, get, set)
+    local c = card(parent, title, desc, 60)
+    local btn = new("TextButton", { Parent = c, Position = UDim2.new(1, -96, 0, 10), Size = UDim2.fromOffset(96, 28), BackgroundColor3 = T.glass3, BackgroundTransparency = 0.3, Text = "", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false })
+    corner(btn, 6)
+    local function refresh() btn.Text = tostring(get()) end
+    refresh()
+    table.insert(refreshList, refresh)
+    btn.MouseButton1Click:Connect(function()
+        local cur = get()
+        local idx = 1
+        for i, o in ipairs(options) do if o == cur then idx = i break end end
+        idx = idx % #options + 1
+        set(options[idx])
+        refresh()
+        log(title .. " -> " .. tostring(options[idx]))
+    end)
+    return c
+end
+
+local function buildButton(parent, label, fn)
+    local b = new("TextButton", { Parent = parent, Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = T.glass3, BackgroundTransparency = 0.2, Text = label, TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = false })
+    corner(b, 8)
+    b.MouseButton1Click:Connect(function() pcall(fn) end)
+    return b
+end
+
+local function buildSection(parent, label)
+    new("TextLabel", { Parent = parent, Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Text = label, TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left })
+end
+
+-- tabs
+local homeTab = makeTab("Home")
+do
+    local banner = new("Frame", { Parent = homeTab, Size = UDim2.new(1, 0, 0, 80), BackgroundColor3 = T.glass2, BackgroundTransparency = 0.2, BorderSizePixel = 0 })
+    glassCard(banner, 10)
+    pad(banner, 14, 14, 12, 12)
+    local bl = new("Frame", { Parent = banner, Position = UDim2.new(0, 0, 0, 10), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = T.red, BorderSizePixel = 0 })
+    corner(bl, 8)
+    new("TextLabel", { Parent = bl, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "A", TextColor3 = T.text, Font = Enum.Font.GothamBlack, TextSize = 22 })
+    new("TextLabel", { Parent = banner, Position = UDim2.new(0, 52, 0, 8), Size = UDim2.new(1, -52, 0, 18), BackgroundTransparency = 1, Text = "Argon X | Intelligence", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left })
+    new("TextLabel", { Parent = banner, Position = UDim2.new(0, 52, 0, 26), Size = UDim2.new(1, -52, 0, 14), BackgroundTransparency = 1, Text = "•  Member Count : 4226", TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left })
+    new("TextLabel", { Parent = banner, Position = UDim2.new(0, 52, 0, 40), Size = UDim2.new(1, -52, 0, 14), BackgroundTransparency = 1, Text = "•  Online Count : 516", TextColor3 = T.green, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left })
+    local jb = new("TextButton", { Parent = banner, Position = UDim2.new(1, -160, 0, 10), Size = UDim2.fromOffset(146, 34), BackgroundColor3 = T.text, BorderSizePixel = 0, Text = "⧉  Join Discord", TextColor3 = T.bg, Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = false })
+    corner(jb, 8)
+    jb.MouseButton1Click:Connect(function()
+        pcall(function() setclipboard(DISCORD) end)
+        jb.Text = "✓  Copied"
+        log("discord link copied")
+        task.delay(1.2, function() jb.Text = "⧉  Join Discord" end)
+    end)
+end
+
+local aimTab = makeTab("Aimbot")
+do
+    buildSection(aimTab, "Aim")
+    buildToggle(aimTab, "Aim enabled", "Master switch for the aimbot.", function() return Aim.enabled end, function(v) Aim.enabled = v end, function(v) if not v then stopAim() end end)
+    buildKeybind(aimTab, "Aim key", "Hold to engage aim.", function() return Aim.aimKey end, function(v) Aim.aimKey = v end)
+    buildSlider(aimTab, "Gain far", "Aim strength at long range.", 0.08, 0.6, 2, function() return Aim.gainFar end, function(v) Aim.gainFar = v end)
+    buildSlider(aimTab, "Gain close", "Aim strength up close.", 0.15, 0.85, 2, function() return Aim.gainClose end, function(v) Aim.gainClose = v end)
+    buildSlider(aimTab, "Smooth", "Base smoothness.", 0.15, 2.0, 2, function() return Aim.smooth end, function(v) Aim.smooth = v end)
+    buildSlider(aimTab, "Response", "How fast it reacts.", 4, 30, 0, function() return Aim.response end, function(v) Aim.response = v end)
+    buildSlider(aimTab, "Max step", "Cap per-frame movement.", 20, 120, 0, function() return Aim.maxStep end, function(v) Aim.maxStep = v end)
+    buildSlider(aimTab, "Wiggle", "Humanized wiggle amplitude.", 0, 10, 1, function() return Aim.wiggle end, function(v) Aim.wiggle = v end)
+    buildSlider(aimTab, "Wiggle speed", "Wiggle frequency.", 1, 12, 1, function() return Aim.wiggleSpeed end, function(v) Aim.wiggleSpeed = v end)
+    buildSlider(aimTab, "Stop chance", "Random pause chance.", 0, 0.05, 3, function() return Aim.stopChance end, function(v) Aim.stopChance = v end)
+    buildSlider(aimTab, "Curve radius", "Curve damping radius (px).", 8, 40, 0, function() return Aim.curveRadius end, function(v) Aim.curveRadius = v end)
+
+    buildSection(aimTab, "Smoothness switch")
+    buildToggle(aimTab, "Smooth switch", "Randomly rotate between 3 smooth values.", function() return Aim.smoothSwitch end, function(v) Aim.smoothSwitch = v end, function(v) if not v then activeSmooth = Aim.smooth end end)
+    buildSlider(aimTab, "Smooth value 1", "", 0.15, 2.0, 2, function() return Aim.smoothA end, function(v) Aim.smoothA = v end)
+    buildSlider(aimTab, "Smooth value 2", "", 0.15, 2.0, 2, function() return Aim.smoothB end, function(v) Aim.smoothB = v end)
+    buildSlider(aimTab, "Smooth value 3", "", 0.15, 2.0, 2, function() return Aim.smoothC end, function(v) Aim.smoothC = v end)
+    buildSlider(aimTab, "Switch min (s)", "", 0.1, 3, 2, function() return Aim.switchMin end, function(v) Aim.switchMin = v end)
+    buildSlider(aimTab, "Switch max (s)", "", 0.2, 5, 2, function() return Aim.switchMax end, function(v) Aim.switchMax = v end)
+
+    buildSection(aimTab, "Triggerbot")
+    buildToggle(aimTab, "Trigger enabled", "Auto click when on target.", function() return Aim.trigEnabled end, function(v) Aim.trigEnabled = v end, function(v) if not v and trigHolding then mouseUp(); trigHolding = false end end)
+    buildDropdown(aimTab, "Mode", "Hold or fast click.", { "Hold", "Fast Click" }, function() return Aim.trigMode end, function(v) Aim.trigMode = v; if v ~= "Hold" and trigHolding then mouseUp(); trigHolding = false end end)
+    buildSlider(aimTab, "Trigger radius", "Pixel radius to trigger.", 8, 60, 0, function() return Aim.trigRadius end, function(v) Aim.trigRadius = v end)
+    buildSlider(aimTab, "Trigger delay", "Delay before trigger.", 0, 0.15, 3, function() return Aim.trigDelay end, function(v) Aim.trigDelay = v end)
+    buildSlider(aimTab, "Fast CPS", "Clicks per second.", 4, 20, 0, function() return Aim.trigCps end, function(v) Aim.trigCps = v end)
+    buildToggle(aimTab, "Only while aiming", "Only trigger when aim is engaged.", function() return Aim.trigHoldOnlyAim end, function(v) Aim.trigHoldOnlyAim = v end)
+end
+
+local rebuildPresetList
+local configsTab = makeTab("Configs")
+do
+    local c = card(configsTab, "Save preset", "Name it, then save.", 78)
+    local inp = new("TextBox", { Parent = c, Position = UDim2.new(0, 0, 0, 40), Size = UDim2.new(1, -96, 0, 28), BackgroundColor3 = T.glass3, BackgroundTransparency = 0.3, Text = "", PlaceholderText = "preset name", PlaceholderColor3 = T.sub, TextColor3 = T.text, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
+    pad(inp, 8, 8, 0, 0)
+    corner(inp, 6)
+    local saveB = new("TextButton", { Parent = c, Position = UDim2.new(1, -90, 0, 40), Size = UDim2.fromOffset(90, 28), BackgroundColor3 = T.red, BorderSizePixel = 0, Text = "Save", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = false })
+    corner(saveB, 6)
+    saveB.MouseButton1Click:Connect(function()
+        local n = inp.Text ~= "" and inp.Text or ("preset_" .. os.date("%H%M%S"))
+        if savePreset(n) then inp.Text = "" end
+        if rebuildPresetList then rebuildPresetList() end
+    end)
+
+    local listHolder = new("Frame", { Parent = configsTab, Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, AutomaticSize = Enum.AutomaticSize.Y })
+    list(listHolder, 8)
+    rebuildPresetList = function()
+        for _, c2 in ipairs(listHolder:GetChildren()) do
+            if c2:IsA("Frame") or c2:IsA("TextLabel") then c2:Destroy() end
+        end
+        local presets = listPresets()
+        if #presets == 0 then
+            new("TextLabel", { Parent = listHolder, Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "no presets yet", TextColor3 = T.sub, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left })
+            return
+        end
+        for _, name in ipairs(presets) do
+            local row = new("Frame", { Parent = listHolder, Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = T.glass2, BackgroundTransparency = 0.32, BorderSizePixel = 0 })
+            glassCard(row, 8)
+            pad(row, 12, 12, 6, 6)
+            new("TextLabel", { Parent = row, Position = UDim2.new(0, 0, 0, 4), Size = UDim2.new(1, -140, 0, 16), BackgroundTransparency = 1, Text = name, TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left })
+            new("TextLabel", { Parent = row, Position = UDim2.new(0, 0, 0, 20), Size = UDim2.new(1, -140, 0, 12), BackgroundTransparency = 1, Text = PRESET_DIR .. "/" .. name .. ".json", TextColor3 = T.dim, Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left })
+            local lb = new("TextButton", { Parent = row, Position = UDim2.new(1, -136, 0, 4), Size = UDim2.fromOffset(60, 26), BackgroundColor3 = T.glass3, BorderSizePixel = 0, Text = "Load", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false })
+            corner(lb, 6)
+            lb.MouseButton1Click:Connect(function() loadPreset(name) end)
+            local db = new("TextButton", { Parent = row, Position = UDim2.new(1, -70, 0, 4), Size = UDim2.fromOffset(60, 26), BackgroundColor3 = T.red, BorderSizePixel = 0, Text = "Del", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false })
+            corner(db, 6)
+            db.MouseButton1Click:Connect(function() deletePreset(name); if rebuildPresetList then rebuildPresetList() end end)
+        end
+    end
+    rebuildPresetList()
+end
+
+local logsTab = makeTab("Logs")
+do
+    local hdr = card(logsTab, "Activity", "Toggles, sliders, preset ops.", 62)
+    local clr = new("TextButton", { Parent = hdr, Position = UDim2.new(1, -80, 0, 10), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = T.glass3, BorderSizePixel = 0, Text = "Clear", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false })
+    corner(clr, 6)
+
+    local logFrame = new("Frame", { Parent = logsTab, Size = UDim2.new(1, 0, 0, 280), BackgroundColor3 = T.glass2, BackgroundTransparency = 0.28, BorderSizePixel = 0 })
+    glassCard(logFrame, 10)
+    local logScroll = new("ScrollingFrame", { Parent = logFrame, Position = UDim2.new(0, 8, 0, 8), Size = UDim2.new(1, -16, 1, -16), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = T.off, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y })
+    list(logScroll, 4)
+    local logRows = {}
+
+    local function addRow(e)
+        local row = new("Frame", { Parent = logScroll, Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1 })
+        new("TextLabel", { Parent = row, Position = UDim2.new(0, 0, 0, 0), Size = UDim2.fromOffset(64, 20), BackgroundTransparency = 1, Text = e.t, TextColor3 = T.dim, Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left })
+        local col = e.level == "err" and T.redSoft or (e.level == "ok" and T.green or T.text)
+        new("TextLabel", { Parent = row, Position = UDim2.new(0, 68, 0, 0), Size = UDim2.new(1, -68, 0, 20), BackgroundTransparency = 1, Text = e.msg, TextColor3 = col, Font = Enum.Font.Code, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left })
+        table.insert(logRows, row)
+        if #logRows > 250 then
+            local r = table.remove(logRows, 1)
+            r:Destroy()
+        end
+    end
+
+    for _, e in ipairs(Logs) do addRow(e) end
+    table.insert(logListeners, addRow)
+
+    clr.MouseButton1Click:Connect(function()
+        for _, r in ipairs(logRows) do r:Destroy() end
+        logRows = {}
+        Logs = {}
+        log("logs cleared")
+    end)
+end
+
+local discordTab = makeTab("Discord")
+do
+    local c = card(discordTab, "Join the community", "Updates, presets, support — all in Discord.", 80)
+    local b = new("TextButton", { Parent = c, Position = UDim2.new(0, 0, 0, 44), Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = T.red, BorderSizePixel = 0, Text = "Open Discord", TextColor3 = T.text, Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = false })
+    corner(b, 8)
+    b.MouseButton1Click:Connect(function()
+        pcall(function() setclipboard(DISCORD) end)
+        b.Text = "Copied — " .. DISCORD
+        log("discord invite copied")
+        task.delay(1.5, function() b.Text = "Open Discord" end)
+    end)
+    new("TextLabel", { Parent = discordTab, Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Text = DISCORD, TextColor3 = T.sub, Font = Enum.Font.Code, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left })
+end
+
+local settingsTab = makeTab("Settings")
+do
+    buildSection(settingsTab, "Interface")
+    buildKeybind(settingsTab, "Toggle UI", "Minimize / restore hub.", function() return CFG.keybinds.toggleUI or Enum.KeyCode.G end, function(v) CFG.keybinds.toggleUI = v end)
+    buildToggle(settingsTab, "Mobile aim button", "Floating hold-to-aim button.", function() return Aim.mobileBtn end, function(v) Aim.mobileBtn = v; setMobileAimBtn(v) end)
+    buildButton(settingsTab, "Reset all settings", function()
+        for k, v in pairs(AIM_DEFAULT) do Aim[k] = v end
+        refreshAll()
+        log("settings reset to defaults")
+    end)
+    buildButton(settingsTab, "Save auto config", function() saveAuto() end)
+    buildButton(settingsTab, "Load auto config", function() if loadAuto() then log("auto config loaded") end end)
+end
+
+-- render loop
+track(RunService.RenderStepped:Connect(function(dt)
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local want = Aim.enabled and (UIS:IsKeyDown(Aim.aimKey) or mobileAimHeld)
+    if want and not aiming then startAim()
+    elseif not want and aiming then stopAim() end
+
+    dt = math.clamp(dt, 1 / 240, 1 / 20)
+    local now = os.clock()
+    local center = cam.ViewportSize * 0.5
+
+    local out = {}
+    local maps = workspace:FindFirstChild("Maps")
+    if maps then
+        for _, mf in ipairs(maps:GetChildren()) do
+            local tf = mf:FindFirstChild("Targets")
+            if tf then
+                for _, t in ipairs(tf:GetChildren()) do
+                    local p = t:FindFirstChild("Primary")
+                    if p and p:IsA("BasePart") then table.insert(out, p) end
+                end
+            end
+        end
+    end
+
+    local target, dist = nil, math.huge
+    for _, p in ipairs(out) do
+        local sp, on = cam:WorldToViewportPoint(p.Position)
+        if on and sp.Z > 0 then
+            local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+            if d < dist then dist, target = d, p end
+        end
+    end
+
+    if Aim.smoothSwitch and aiming and now >= nextSwitchAt then
+        activeSmooth = pickRandomSmooth()
+        local span = math.max(Aim.switchMax - Aim.switchMin, 0.05)
+        nextSwitchAt = now + Aim.switchMin + math.random() * span
+    elseif not Aim.smoothSwitch then
+        activeSmooth = Aim.smooth
+    end
+
+    if aiming and now - startT >= Aim.reaction and target and hasMove then
+        if now < stopUntil then
+            stepX, stepY = stepX * 0.3, stepY * 0.3
+        elseif math.random() < Aim.stopChance then
+            stopUntil = now + Aim.stopDuration * (0.7 + math.random() * 0.6)
+        end
+
+        if target ~= lastTarget then
+            lastTarget = target
+            doOvershoot = math.random() < Aim.overshootChance
+            overshootDone = false
+            phase = math.random() * 100
+        end
+
+        local sp, on = cam:WorldToViewportPoint(target.Position)
+        if on and sp.Z > 0 then
+            local dx = sp.X - center.X
+            local dy = sp.Y - center.Y
+            dist = math.sqrt(dx * dx + dy * dy)
+
+            local t = now - startT
+            local ws = Aim.wiggleSpeed
+            local w = Aim.wiggle
+            local targetWX = (math.sin(t * ws + phase) + math.sin(t * ws * 0.37 + phase * 2.1) * 0.55 + math.sin(t * ws * 1.7 + phase * 0.5) * 0.25) * w
+            local targetWY = (math.cos(t * ws * 0.9 + phase * 1.3) + math.sin(t * ws * 0.51 + phase * 0.7) * 0.55 + math.cos(t * ws * 1.4 + phase) * 0.25) * w
+            wiggleX = wiggleX + (targetWX - wiggleX) * math.clamp(dt * 8, 0, 1)
+            wiggleY = wiggleY + (targetWY - wiggleY) * math.clamp(dt * 8, 0, 1)
+
+            local blend = math.clamp(1 - (dist / math.max(Aim.closePx, 1)), 0, 1)
+            blend = blend * blend
+            local gain = Aim.gainFar + (Aim.gainClose - Aim.gainFar) * blend
+
+            if doOvershoot and not overshootDone and dist >= Aim.overshootMin then
+                gain = gain * Aim.overshootScale
+                if dist < Aim.overshootMin * 0.6 then overshootDone = true end
+            end
+
+            if dist <= Aim.curveRadius then
+                gain = math.min(gain, Aim.gainClose * 0.85)
+            end
+
+            local sUse = activeSmooth
+            local gainCap = 0.9 + math.clamp(sUse - 1, 0, 1) * 0.08
+            gain = math.clamp(gain, 0.05, gainCap)
+
+            local desiredX = (dx + wiggleX) * gain
+            local desiredY = (dy + wiggleY) * gain
+
+            local sVal = math.max(sUse, 0.05)
+            local sBase = math.clamp(sVal, 0.05, 1)
+            local sBoost = math.max(sVal - 1, 0)
+            local sm = 1 - (1 - sBase) ^ (dt * 60)
+            local lockMul = 1 + sBoost * 1.35
+            desiredX = desiredX * sm * lockMul
+            desiredY = desiredY * sm * lockMul
+
+            local resp = 1 - math.exp(-Aim.response * dt)
+            stepX = stepX + (desiredX - stepX) * resp
+            stepY = stepY + (desiredY - stepY) * resp
+
+            if dist < 6 then stepX = stepX * 0.55; stepY = stepY * 0.55 end
+
+            local mag = math.sqrt(stepX * stepX + stepY * stepY)
+            if mag > Aim.maxStep and mag > 0 then
+                local s = Aim.maxStep / mag
+                stepX, stepY = stepX * s, stepY * s
+            end
+
+            if now < stopUntil then stepX, stepY = stepX * 0.15, stepY * 0.15 end
+
+            accX = accX + stepX
+            accY = accY + stepY
+            local mx = (accX >= 0) and math.floor(accX) or math.ceil(accX)
+            local my = (accY >= 0) and math.floor(accY) or math.ceil(accY)
+            if mx ~= 0 or my ~= 0 then
+                mousemoverel(mx, my)
+                accX = accX - mx
+                accY = accY - my
+            end
+        end
+    end
+
+    local canTrig = Aim.trigEnabled
+    if Aim.trigHoldOnlyAim then canTrig = canTrig and aiming end
+    local onTarget = target and dist <= Aim.trigRadius
+
+    if canTrig and onTarget and (now - trigStart) >= Aim.trigDelay then
+        if Aim.trigMode == "Hold" then
+            if not trigHolding then mouseDown(); trigHolding = true end
+        else
+            if trigHolding then mouseUp(); trigHolding = false end
+            local interval = 1 / math.max(Aim.trigCps, 1)
+            if now >= nextClick then clickOnce(); nextClick = now + interval end
+        end
+    else
+        if trigHolding then mouseUp(); trigHolding = false end
+    end
+end))
+
+-- input hooks
+track(UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Aim.aimKey then startAim() end
+end))
+track(UIS.InputEnded:Connect(function(input)
+    if input.KeyCode == Aim.aimKey then stopAim() end
+end))
+
+-- minimize
+local minimized = false
+local fullSize = main.Size
+local fullPos = main.Position
+local function setMinimized(min)
+    if minimized == min then return end
+    minimized = min
+    local info = TweenInfo.new(0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    if min then
+        fullSize = main.Size
+        fullPos = main.Position
+        sidebar.Visible = false
+        contentWrap.Visible = false
+        titleBar.Visible = false
+        miniBar.Visible = true
+        TweenService:Create(main, info, { Size = UDim2.new(1, -24, 0, 52), Position = UDim2.new(0, 12, 0, 10) }):Play()
+        log("minimized to top line")
+    else
+        miniBar.Visible = false
+        sidebar.Visible = true
+        contentWrap.Visible = true
+        titleBar.Visible = true
+        TweenService:Create(main, info, { Size = fullSize, Position = fullPos }):Play()
+        log("restored")
+    end
+end
+minBtn.MouseButton1Click:Connect(function() setMinimized(true) end)
+restoreBtn.MouseButton1Click:Connect(function() setMinimized(false) end)
+track(UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        local kb = (CFG.keybinds.toggleUI or Enum.KeyCode.G):lower()
+        if input.KeyCode.Name:lower() == kb then setMinimized(not minimized) end
+    end
+end))
+
+-- close
+closeBtn.MouseButton1Click:Connect(function()
+    for _, c in ipairs(G.__ArgonX.conns) do pcall(function() c:Disconnect() end) end
+    G.__ArgonX.conns = {}
+    if gui then gui:Destroy() end
+    log("ui closed")
 end)
 
-print("[bladeball] armed. parryWindow=" .. cfg.parryWindow)
+-- init
+loadAuto()
+selectTab(CFG.activeTab or "Home")
+setMobileAimBtn(Aim.mobileBtn)
+log("Argon X loaded")
